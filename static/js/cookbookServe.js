@@ -70,6 +70,20 @@ const _CACHED_MODELS_SCAN_KEY = 'cookbook_cached_models_scan_v3_ltx_video';
 const _CACHED_MODELS_SCAN_TTL = 6 * 3600 * 1000;
 let _cachedModelsFetchId = 0;
 let _cachedModelsRequestController = null;
+let _cachedModelsRenderDeferred = false;
+let _deferredCachedModelsData = null;
+
+function _flushDeferredCachedModelsRender() {
+  if (!_cachedModelsRenderDeferred) return;
+  const deferredData = _deferredCachedModelsData;
+  _cachedModelsRenderDeferred = false;
+  _deferredCachedModelsData = null;
+  if (deferredData) {
+    _renderCachedModelsData(deferredData.list, deferredData.data, deferredData.host);
+  } else {
+    _rerenderCachedModels();
+  }
+}
 
 function _syncServeStats() {
   const stats = document.getElementById('serve-stats');
@@ -1130,6 +1144,14 @@ function _rerenderCachedModels() {
   const list = document.getElementById('hwfit-cached-list');
   const tagContainer = document.getElementById('serve-tags');
   if (!list || !_cachedAllModels.length) return;
+  if (list.querySelector('.hwfit-serve-panel')) {
+    _cachedModelsRenderDeferred = true;
+    return;
+  }
+  if (_cachedModelsRenderDeferred) {
+    _flushDeferredCachedModelsRender();
+    return;
+  }
 
   const allModels = _cachedAllModels;
   const _h = (text) => `<span class="hwfit-hint" title="${text}">?</span>`;
@@ -1408,6 +1430,7 @@ function _rerenderCachedModels() {
         item.style.maxHeight = '';
         list.style.minHeight = '';
         list.style.maxHeight = '';
+        _flushDeferredCachedModelsRender();
         return;
       }
 
@@ -1879,6 +1902,7 @@ function _rerenderCachedModels() {
         item.style.maxHeight = '';
         list.style.minHeight = '';
         list.style.maxHeight = '';
+        _flushDeferredCachedModelsRender();
       });
       item.style.flexDirection = 'column';
       item.style.alignItems = 'stretch';
@@ -3342,6 +3366,7 @@ function _rerenderCachedModels() {
           item.style.alignItems = '';
           item.style.maxHeight = '';
           if (list) { list.style.minHeight = ''; list.style.maxHeight = ''; }
+          _flushDeferredCachedModelsRender();
         }
       };
       panel.querySelector('.hwfit-serve-cancel')?.addEventListener('click', (ev) => {
@@ -4147,6 +4172,14 @@ function _playCachedModelDomino(list) {
 // ── Fetch cached models from server ──
 
 function _renderCachedModelsData(list, data, host) {
+  if (list.querySelector('.hwfit-serve-panel')) {
+    _deferredCachedModelsData = { list, data, host };
+    _cachedModelsRenderDeferred = true;
+    return;
+  }
+  _deferredCachedModelsData = null;
+  _cachedModelsRenderDeferred = false;
+
   // A scan rebuild replaces these cards. Cancel pending mobile long-presses
   // before their DOM nodes are discarded, so detached cards cannot open menus.
   list.querySelectorAll('.memory-item').forEach(item => {
@@ -4310,8 +4343,9 @@ async function _fetchCachedModelsImpl(fresh = false, opts = {}) {
     if (modelDirs.length) qp.set('model_dir', modelDirs.join(','));
     const params = qp.toString() ? `?${qp}` : '';
     scanSig = params || 'local';
+    const hasOpenPanel = !!list.querySelector('.hwfit-serve-panel');
     const hasModelRows = !!list.querySelector('.memory-item[data-repo]');
-    preserveRows = hasModelRows && list.dataset.cookbookScanSig === scanSig;
+    preserveRows = hasModelRows && (hasOpenPanel || list.dataset.cookbookScanSig === scanSig);
     if (!preserveRows) list.innerHTML = '';
     else list.querySelector('.cookbook-cached-scan-loading')?.remove();
     _dlWrap.classList.toggle('cookbook-cached-scan-loading-inline', preserveRows);
@@ -4335,6 +4369,11 @@ async function _fetchCachedModelsImpl(fresh = false, opts = {}) {
       return;
     }
     if (!allowNetwork) {
+      if (preserveRows) {
+        _dlWp.destroy();
+        _dlWrap.remove();
+        return;
+      }
       if (fetchId !== _cachedModelsFetchId) {
         _dlWp.destroy();
         _dlWrap.remove();
@@ -4543,6 +4582,7 @@ if (!window._cookbookServeCancelBound) {
         list.style.minHeight = '';
         list.style.maxHeight = '';
       }
+      _flushDeferredCachedModelsRender();
     }
   };
   // Capture pointerdown as well as click so touch interaction cannot be

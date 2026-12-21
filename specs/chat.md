@@ -61,6 +61,8 @@ Chat preface enhances the model's context. It must not rewrite the user message 
 
 Chat-owned external context must enter the model through `untrusted_context_message()` unless a different treatment is explicitly documented. This includes memory, RAG, web search, URL fetches, prefetched search context, YouTube transcripts, research injection, and manual context injection.
 
+Memories in the `instruction` category are a documented exception only when `source="user"`: they are injected as user-level persistent instructions for both Chat and Agent contexts, prioritized within the existing five-memory cap, and cannot override higher-priority policy. Other saved memories remain untrusted context.
+
 ## Modes And Handoffs
 
 Chat can dispatch to normal LLM calls, agent mode, research mode, or compare-related flows. Session mode is stored on `sessions.mode`.

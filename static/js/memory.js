@@ -21,7 +21,7 @@ let memoriesLoading = false;
 let activeMemoryModalMode = 'memory';
 
 
-const MEMORY_CATEGORIES = ['fact', 'identity', 'preference', 'contact', 'project', 'goal', 'task'];
+const MEMORY_CATEGORIES = ['fact', 'identity', 'preference', 'instruction', 'contact', 'project', 'goal', 'task'];
 
 // Sort-option icons for the custom Memory sort picker (and Skills picker
 // once it reuses the same markup). Each value maps to a 13px Feather-style
@@ -106,7 +106,7 @@ function _ensureNewMemoryCategorySelect() {
   MEMORY_CATEGORIES.forEach(cat => {
     const opt = document.createElement('option');
     opt.value = cat;
-    opt.textContent = cat;
+    opt.textContent = cat === 'instruction' ? 'instruction (user sources only)' : cat;
     if (cat === 'fact') opt.selected = true;
     sel.appendChild(opt);
   });
@@ -1136,7 +1136,7 @@ function startInlineEdit(item, memory) {
   MEMORY_CATEGORIES.forEach(cat => {
     const opt = document.createElement('option');
     opt.value = cat;
-    opt.textContent = cat;
+    opt.textContent = cat === 'instruction' ? 'instruction (user sources only)' : cat;
     if (cat === (memory.category || 'fact')) opt.selected = true;
     catSelect.appendChild(opt);
   });

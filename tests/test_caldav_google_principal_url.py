@@ -16,7 +16,7 @@ Google account is required.
 import sys
 import tempfile
 import types
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from sqlalchemy import create_engine
@@ -68,6 +68,8 @@ class _FakeCalendar:
         self.name = "Primary"
 
     def date_search(self, start, end, expand=False):
+        assert start.tzinfo is timezone.utc
+        assert end.tzinfo is timezone.utc
         # Google's /user principal holds no events; the /events collection does.
         if str(self.url).rstrip("/").endswith("/events"):
             return [_FakeObj(_ics_one_event())]

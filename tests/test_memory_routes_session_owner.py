@@ -17,7 +17,7 @@ import pytest
 from fastapi import HTTPException, UploadFile
 
 import routes.memory_routes as mr
-from src.request_models import MemoryAddRequest
+from src.request_models import MemoryAddRequest, MemoryUpdateRequest
 
 
 def _route(router, path, method):
@@ -58,6 +58,21 @@ def _upload(name="memories.json"):
 
 def _allow_memory_management(monkeypatch):
     monkeypatch.setattr("src.auth_helpers.require_privilege", lambda request, privilege: "alice")
+
+
+def test_persistent_instruction_memory_category_is_valid_for_add_and_update():
+    added = MemoryAddRequest(
+        text="Inspect pasted images when vision support is available.",
+        category="instruction",
+    )
+    updated = MemoryUpdateRequest(
+        text="Inspect pasted images when vision support is available.",
+        category="instruction",
+    )
+
+    assert added.category == "instruction"
+    assert added.source == "user"
+    assert updated.category == "instruction"
 
 
 def test_extract_rejects_other_users_session(monkeypatch):

@@ -26,6 +26,7 @@ from core.platform_compat import (
     IS_WINDOWS,
     detached_popen_kwargs,
     find_bash,
+    hidden_subprocess_kwargs,
     kill_process_tree,
     pid_alive,
     safe_chmod,
@@ -49,6 +50,7 @@ logger = logging.getLogger(__name__)
 from routes.cookbook_helpers import (
     _SESSION_ID_RE, _validate_repo_id, _validate_serve_model_id, _validate_include, _validate_token,
     _validate_local_dir, _validate_gpus, _shell_path,
+    _append_local_windows_hf_python_setup,
     _ps_squote, _bash_squote, _validate_serve_cmd, _parse_serve_phase, OLLAMA_MISSING_HINT,
     _safe_env_prefix, _local_windows_bash_env_prefix, _local_tooling_path_export, _append_serve_preflight_exit_lines,
     _append_serve_exit_code_lines, _append_llama_cpp_linux_accel_build_lines, _cached_model_scan_script,
@@ -1125,6 +1127,9 @@ def setup_cookbook_routes() -> APIRouter:
         req.local_dir = _validate_local_dir(req.local_dir)
         req.hf_token = "" if is_ollama_download else (req.hf_token or _load_stored_hf_token())
         _validate_token(req.hf_token)
+        remote = req.remote_host
+        is_windows = req.platform == "windows"
+        local_windows = IS_WINDOWS and not remote
         if req.remote_host and not req.env_prefix:
             req.env_prefix = _server_env_prefix_for_download(req.remote_host)
         TMUX_LOG_DIR.mkdir(parents=True, exist_ok=True)
@@ -1175,6 +1180,10 @@ def setup_cookbook_routes() -> APIRouter:
         # throughput. Retries set disable_hf_transfer to fall back to the plain,
         # slower-but-reliable downloader (resumes cleanly from the .incomplete files).
         # Use `python3 -m pip` not `pip` — macOS has no bare `pip` command.
+        local_hf_python = None
+        if local_windows and not is_ollama_download:
+            local_python_path = which_tool("python")
+            local_hf_python = _append_local_windows_hf_python_setup(lines, local_python_path)
         if is_ollama_download:
             _append_local_ollama_download_command_lines(
                 lines,
@@ -1183,20 +1192,32 @@ def setup_cookbook_routes() -> APIRouter:
                 docker_fallback_blocked=_local_ollama_docker_access_blocked(),
             )
         else:
-            lines.append(f"command -v hf >/dev/null 2>&1 || {_pip_install_fallback_chain('huggingface_hub', upgrade=True)}")
-            if req.disable_hf_transfer:
+            if local_windows and not local_hf_python:
+                lines.append(
+                    'command -v hf >/dev/null 2>&1 || { echo "ERROR: install Python 3 and '
+                    'huggingface_hub, or add the hf command to PATH."; exit 127; }'
+                )
+            else:
+                pip_python = f"{local_hf_python} -m pip" if local_hf_python else "python3 -m pip"
+                lines.append(
+                    "command -v hf >/dev/null 2>&1 || "
+                    f"{_pip_install_fallback_chain('huggingface_hub', python_cmd=pip_python, upgrade=True)}"
+                )
+            if req.disable_hf_transfer or (local_windows and not local_hf_python):
                 lines.append("export HF_HUB_ENABLE_HF_TRANSFER=0")
                 lines.append("export HF_HUB_DOWNLOAD_MAX_WORKERS=4")
             else:
-                lines.append(f"python3 -c 'import hf_transfer' 2>/dev/null || {_pip_install_fallback_chain('hf_transfer')}")
-                lines.append("python3 -c 'import hf_transfer' 2>/dev/null && export HF_HUB_ENABLE_HF_TRANSFER=1")
+                python_cmd = local_hf_python or "python3"
+                pip_python = f"{python_cmd} -m pip"
+                lines.append(
+                    f"{python_cmd} -c 'import hf_transfer' 2>/dev/null || "
+                    f"{_pip_install_fallback_chain('hf_transfer', python_cmd=pip_python)}"
+                )
+                lines.append(f"{python_cmd} -c 'import hf_transfer' 2>/dev/null && export HF_HUB_ENABLE_HF_TRANSFER=1")
                 lines.append("export HF_HUB_DOWNLOAD_MAX_WORKERS=8")
 
-        remote = req.remote_host  # None for local
-        is_windows = req.platform == "windows"
         # LOCAL execution on a native-Windows host never uses tmux (it uses the
         # detached-process path below), regardless of the UI-supplied platform.
-        local_windows = IS_WINDOWS and not remote
         logger.info(f"Download request: repo={req.repo_id}, remote={remote}, ssh_port={req.ssh_port}, platform={req.platform}")
 
         if not is_windows and not local_windows and not await _binary_available("tmux", remote, req.ssh_port):
@@ -1480,17 +1501,33 @@ def setup_cookbook_routes() -> APIRouter:
                     cwd=str(Path.home()),
                 )
             else:
-                # LOCAL scan: use sys.executable (the venv Python Odysseus is already
-                # running under) — it's guaranteed real Python on all platforms.
-                # Falling back to which_tool on Windows risks hitting the Microsoft
-                # Store stub alias for "python3"/"python", which prints
-                # "Python was not found; run without arguments to install from the
-                # Microsoft Store" and exits 9009, producing empty stdout and a
-                # JSON parse error. sys.executable bypasses PATH entirely.
-                local_py = sys.executable or (
-                    which_tool("python3") or which_tool("python")
-                    or which_tool("py") or "python"
-                )
+                if getattr(sys, "frozen", False):
+                    # In a PyInstaller bundle sys.executable is Odysseus.exe,
+                    # not a Python interpreter. Spawning it with "-" relaunches
+                    # the app and makes the cache scan fail on the occupied port.
+                    candidates = (which_tool("python3"), which_tool("python"))
+                    local_py = next(
+                        (
+                            candidate for candidate in candidates
+                            if candidate
+                            and "windowsapps" not in candidate.casefold()
+                            and Path(candidate).is_file()
+                        ),
+                        None,
+                    )
+                    if not local_py:
+                        error = (
+                            "Cached model scanning in the packaged app needs a "
+                            "Python 3 executable on PATH."
+                        )
+                        return (b"", error.encode("utf-8")), 127
+                else:
+                    # In source/venv mode this is the exact Python runtime used
+                    # by Odysseus and avoids Windows Store PATH aliases.
+                    local_py = sys.executable or (
+                        which_tool("python3") or which_tool("python")
+                        or which_tool("py") or "python"
+                    )
                 proc = await asyncio.create_subprocess_exec(
                     local_py, '-',
                     stdin=asyncio.subprocess.PIPE,
@@ -2993,12 +3030,14 @@ def setup_cookbook_routes() -> APIRouter:
             pf = f"-p {ssh_port} " if ssh_port and ssh_port != "22" else ""
             cmd = f"ssh -o ConnectTimeout=5 -o StrictHostKeyChecking=no {pf}{host} '{query}'"
             proc = await asyncio.create_subprocess_shell(
-                cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+                cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+                **hidden_subprocess_kwargs(),
             )
         else:
             proc = await asyncio.create_subprocess_exec(
                 *shlex.split(query),
                 stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+                **hidden_subprocess_kwargs(),
             )
         try:
             stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout)
@@ -3023,11 +3062,13 @@ def setup_cookbook_routes() -> APIRouter:
             )
             cmd = f"ssh -o ConnectTimeout=5 -o StrictHostKeyChecking=no {pf}{host} {shlex.quote(remote_cmd)}"
             proc = await asyncio.create_subprocess_shell(
-                cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+                cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+                **hidden_subprocess_kwargs(),
             )
         else:
             proc = await asyncio.create_subprocess_shell(
-                cmd_text, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+                cmd_text, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+                **hidden_subprocess_kwargs(),
             )
         try:
             stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout)

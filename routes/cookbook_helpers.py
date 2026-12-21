@@ -179,6 +179,17 @@ def _local_tooling_path_export(executable: str) -> str:
     return f'export PATH="{esc}:$PATH"'
 
 
+def _append_local_windows_hf_python_setup(lines: list[str], executable: str | None) -> str | None:
+    """Expose a real host Python and its Scripts directory to a Git Bash job."""
+    if not executable or "windowsapps" in executable.casefold():
+        return None
+    bash_python = _git_bash_path(executable)
+    scripts_dir = _git_bash_path(ntpath.join(ntpath.dirname(executable), "Scripts"))
+    lines.append(f"export ODYSSEUS_PY={shlex.quote(bash_python)}")
+    lines.append(f'export PATH={shlex.quote(scripts_dir)}:"$PATH"')
+    return '"$ODYSSEUS_PY"'
+
+
 def _pip_install_no_cache(cmd: str) -> str:
     """Add ``--no-cache-dir`` to a pip install command.
 

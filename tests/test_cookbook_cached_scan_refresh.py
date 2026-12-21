@@ -39,3 +39,13 @@ def test_cached_model_scan_plays_one_shot_domino_entrance():
     assert "_playCachedModelDomino(list);" in source
     assert "cookbook-serve-models-just-loaded" in source
     assert "clearTimeout(list._serveModelDominoTimer);" in source
+
+
+def test_cached_model_refresh_defers_render_while_serve_panel_is_open():
+    source = SOURCE.read_text(encoding="utf-8")
+
+    assert "let _cachedModelsRenderDeferred = false;" in source
+    assert "if (list.querySelector('.hwfit-serve-panel'))" in source
+    assert "_deferredCachedModelsData = { list, data, host };" in source
+    assert "function _flushDeferredCachedModelsRender()" in source
+    assert source.count("_flushDeferredCachedModelsRender();") >= 4

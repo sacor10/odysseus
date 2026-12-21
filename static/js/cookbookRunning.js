@@ -752,6 +752,7 @@ function _serveOutputLooksReady(task) {
   return !!task?._serveReady
     || /Application startup complete/i.test(out)
     || /Ollama API ready on port\s+\d+/i.test(out)
+    || /I slot print_timing:.*\bn_gen\s*=\s*\d+,\s*tg\s*=/i.test(out)
     || /(?:GET|POST)\s+\/[^\s]*\s+HTTP\/[\d.]+"\s*2\d\d/i.test(out);
 }
 

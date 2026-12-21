@@ -85,12 +85,22 @@ def test_large_tool_scroll_fix_is_served_under_a_fresh_chat_module_key():
     """The fixed ui module is imported by chat.js, so stale chat.js is stale UI."""
     app = (ROOT / "static/app.js").read_text(encoding="utf-8")
     index = (ROOT / "static/index.html").read_text(encoding="utf-8")
+    service_worker = (ROOT / "static/sw.js").read_text(encoding="utf-8")
     match = re.search(r"chat\.js\?v=([A-Za-z0-9_-]+)", app)
     assert match is not None, "chat.js must be imported with a cache-busting key"
     key = f"chat.js?v={match.group(1)}"
 
+    assert match.group(1) != "20260917toolttft1"
     assert key in app
     assert index.count(key) == 2
+    assert f"/static/js/{key}" in service_worker
+
+    app_match = re.search(r"app\.js\?v=([A-Za-z0-9_-]+)", index)
+    assert app_match is not None
+    assert app_match.group(1) != "20260929csssplit"
+    assert f"/static/app.js?v={app_match.group(1)}" in service_worker
+    assert "sw.js?v=20261221localreadiness" in index
+    assert "const CACHE_NAME = 'odysseus-v665-local-llama-readiness';" in service_worker
 
 
 def test_stream_completion_does_not_focus_behind_open_document():

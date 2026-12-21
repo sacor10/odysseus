@@ -54,6 +54,7 @@ def test_explicit_web_search_promotes_to_agent():
     assert message_needs_tools("use web search and find a recipe for chocolate chip cookies")
     assert message_needs_tools("do a web search for the best chocolate chip cookies")
     assert message_needs_tools("search the web for current RTX 3090 prices")
+    assert message_needs_tools("please search the internet for what to do")
     assert classify_tool_intent("use web search and find a recipe").category == "web"
 
 

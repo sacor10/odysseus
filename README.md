@@ -46,6 +46,9 @@ ODYSSEUS_IMAGE=ghcr.io/odysseus-dev/odysseus:1.0.2-7c8070f docker compose up -d
 
 Native installs, GPU notes, Windows/macOS instructions, HTTPS, and configuration live in the [setup guide](website/setup.md).
 
+For the one-click Windows bundle that starts and verifies a local Ministral
+server before opening Odysseus, see the [Windows local Ministral guide](README-WINDOWS-LOCAL-MISTRAL.md).
+
 ## Features
 
 - **Chat + Agents** — local/API models, tools, MCP, files, shell, skills, and memory.

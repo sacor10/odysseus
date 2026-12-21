@@ -3,6 +3,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 DIAGNOSIS_JS = ROOT / "static" / "js" / "cookbook-diagnosis.js"
+RUNNING_JS = ROOT / "static" / "js" / "cookbookRunning.js"
 
 
 def test_repair_kernels_pip_spec_is_shell_quoted():
@@ -20,3 +21,9 @@ def test_sglang_native_dependency_diagnosis_is_exposed_to_browser():
     assert "SGLang native kernel/runtime" in source
     assert "libnuma-dev python3.12-dev build-essential" in source
     assert "sglang-kernel" in source
+
+
+def test_llama_cpp_generation_output_counts_as_reachable_serve():
+    source = RUNNING_JS.read_text(encoding="utf-8")
+
+    assert r"I slot print_timing:.*\bn_gen\s*=\s*\d+,\s*tg\s*=" in source

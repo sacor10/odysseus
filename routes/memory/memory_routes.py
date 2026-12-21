@@ -508,7 +508,7 @@ def setup_memory_routes(memory_manager: MemoryManager, session_manager: SessionM
 
     @router.post("/{memory_id}/pin")
     def pin_memory(request: Request, memory_id: str, pinned: bool = Form(True)):
-        """Pin or unpin a memory. Pinned memories are always included in context."""
+        """Pin or unpin a memory; user-authored instructions are always included."""
         user = _owner(request)
         all_mem = _load_for_update(memory_manager)
         for i, memory in enumerate(all_mem):

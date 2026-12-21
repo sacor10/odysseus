@@ -3,11 +3,8 @@
   Build a portable Windows distribution for Odysseus.
 
   Output layout:
-    dist\Odysseus\Odysseus.exe
-    dist\Odysseus\static\...
-    dist\Odysseus\scripts\...
-    dist\Odysseus\mcp_servers\...
-    dist\Odysseus\services\hwfit\data\...
+    dist-oneclick-ready\Odysseus.exe
+    dist-oneclick-ready\README-WINDOWS-LOCAL-MISTRAL.md
 
   The app then keeps using its normal filesystem layout when frozen.
 
@@ -27,9 +24,13 @@ function Fail($msg) {
 
 Write-Step "Checking for Python"
 $pyExe = $null
-if (Test-Path ".\.venv\Scripts\python.exe") {
-    $pyExe = (Resolve-Path ".\.venv\Scripts\python.exe").Path
-} else {
+foreach ($candidate in @(".\.venv\Scripts\python.exe", ".\venv\Scripts\python.exe")) {
+    if (Test-Path $candidate) {
+        $pyExe = (Resolve-Path $candidate).Path
+        break
+    }
+}
+if (-not $pyExe) {
     foreach ($c in @("py", "python")) {
         $cmd = Get-Command $c -ErrorAction SilentlyContinue
         if ($cmd) { $pyExe = $cmd.Source; break }
@@ -53,24 +54,28 @@ if ($LASTEXITCODE -ne 0) { Fail "TLS build dependency bootstrap failed." }
 if ($LASTEXITCODE -ne 0) { Fail "Dependency install failed." }
 
 Write-Step "Building portable exe bundle"
-Remove-Item -Recurse -Force build, dist -ErrorAction SilentlyContinue
+$distPath = Join-Path $PSScriptRoot "dist-oneclick-ready"
+$workPath = Join-Path $PSScriptRoot "build-oneclick-ready"
+Write-Host ("Output directory: " + $distPath)
 
 $dataArgs = @(
-    "--add-data", "licenses;licenses",
-    "--add-data", "THIRD_PARTY_PROVENANCE.json;.",
-    "--add-data", "ACKNOWLEDGMENTS.md;.",
-    "--add-data", "static;static",
-    "--add-data", "scripts;scripts",
-    "--add-data", "mcp_servers;mcp_servers",
-    "--add-data", "services/hwfit/data;services/hwfit/data",
-    "--add-data", "config;config",
-    "--add-data", ".env.example;.env.example"
+    "--add-data", "$PSScriptRoot\licenses;licenses",
+    "--add-data", "$PSScriptRoot\THIRD_PARTY_PROVENANCE.json;.",
+    "--add-data", "$PSScriptRoot\ACKNOWLEDGMENTS.md;.",
+    "--add-data", "$PSScriptRoot\static;static",
+    "--add-data", "$PSScriptRoot\scripts;scripts",
+    "--add-data", "$PSScriptRoot\mcp_servers;mcp_servers",
+    "--add-data", "$PSScriptRoot\services\hwfit\data;services/hwfit/data",
+    "--add-data", "$PSScriptRoot\config;config",
+    "--add-data", "$PSScriptRoot\.env.example;.env.example"
 )
 
-& $pyExe -m PyInstaller --noconfirm --clean --onedir --noconsole --icon=static/icon.ico --name Odysseus @dataArgs launcher.py
+& $pyExe -m PyInstaller --noconfirm --clean --onefile --distpath $distPath --workpath $workPath --specpath $workPath --noconsole --icon="$PSScriptRoot\static\icon.ico" --name Odysseus --collect-all caldav --hidden-import pystray --collect-all pystray @dataArgs launcher.py
 if ($LASTEXITCODE -ne 0) { Fail "PyInstaller build failed." }
+Copy-Item -LiteralPath "README-WINDOWS-LOCAL-MISTRAL.md" -Destination (Join-Path $distPath "README-WINDOWS-LOCAL-MISTRAL.md") -Force
 
 Write-Host ""
 Write-Host "Build complete." -ForegroundColor Green
-Write-Host "Portable app folder: $PSScriptRoot\dist\Odysseus" -ForegroundColor Green
-Write-Host "Distribute the whole folder (or zip it) so static assets and scripts stay with the exe." -ForegroundColor Green
+Write-Host "Single-file application: $distPath\Odysseus.exe" -ForegroundColor Green
+Write-Host "Dependency guide: $distPath\README-WINDOWS-LOCAL-MISTRAL.md" -ForegroundColor Green
+Write-Host "Model weights and llama.cpp runtime remain separate prerequisites." -ForegroundColor Green

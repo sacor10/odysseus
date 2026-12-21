@@ -2624,19 +2624,11 @@ import { invalidateSettings } from './appConfig.js';
 	      const _directCodingIntent = !_explanatoryQuestion && (/\b(?:write|create|add|edit|modify|code|program|implement|build)\b[\s\S]{0,160}\b(?:code|function|class|script|module|component|snippet|program|app|feature|file|command[- ]line|repo(?:sitory)?|codebase|project|website|web\s+app|python|javascript|typescript|html|css|sql|rust|java|go)\b/i.test(_messageText) || (/\b(?:write|create|add|edit|modify|code|program|implement|build)\b/i.test(_messageText) && _directCodeFileTarget));
 	      // Shell access is request authority. Generic words such as "source",
 	      // "system", "app", "change", or "review" occur in ordinary web and
-	      // personal-tool questions. Workspace intent can select Agent mode,
-	      // but shell authority still comes from the visible Bash toggle.
+	      // personal-tool questions. Workspace intent only affects the timeout;
+	      // the selected mode remains authoritative.
 	      const _explicitWorkspaceTarget = _directCodeFileTarget || /\b(?:bash|shell|terminal|tmux|pytest|git|docker|container|codebase|repo(?:sitory)?|stacktrace|traceback)\b/i.test(_messageText);
 	      const workspaceAgentIntent = !isIncognito && !_explanatoryQuestion && (_directCodingIntent || _explicitWorkspaceTarget);
 	      if (isPlanMode || _pendingApprovedPlan) {
-	        isAgentMode = true;
-	      }
-	      if (!isAgentMode && workspaceAgentIntent) {
-	        isAgentMode = true;
-	      }
-	      // Auto-escalate to agent mode when a document is open — the user expects
-	      // the AI to see the document and have tools to edit it
-	      if (!isIncognito && !isAgentMode && documentModule && activeDocIdForSend) {
 	        isAgentMode = true;
 	      }
 	      fd.append('mode', isAgentMode ? 'agent' : 'chat');

@@ -10,6 +10,7 @@ from fastapi import HTTPException
 from routes.cookbook_helpers import (
     _cached_model_scan_script,
     _append_llama_cpp_linux_accel_build_lines,
+    _append_local_windows_hf_python_setup,
     _append_pip_install_runner_lines,
     _append_serve_exit_code_lines,
     _append_serve_preflight_exit_lines,
@@ -150,6 +151,29 @@ def test_local_windows_bash_env_prefix_handles_long_whitespace_input():
     prefix = "\t" * 100_000
 
     assert _local_windows_bash_env_prefix(prefix) == prefix
+
+
+def test_local_windows_hf_python_uses_real_interpreter_and_scripts_path():
+    lines = []
+
+    command = _append_local_windows_hf_python_setup(
+        lines, r"C:\Program Files\Python312\python.exe"
+    )
+
+    assert command == '"$ODYSSEUS_PY"'
+    assert lines == [
+        "export ODYSSEUS_PY='/c/Program Files/Python312/python.exe'",
+        "export PATH='/c/Program Files/Python312/Scripts':\"$PATH\"",
+    ]
+
+
+def test_local_windows_hf_python_rejects_store_alias():
+    lines = []
+
+    assert _append_local_windows_hf_python_setup(
+        lines, r"C:\Users\alice\AppData\Local\Microsoft\WindowsApps\python.exe"
+    ) is None
+    assert lines == []
 
 
 @pytest.mark.parametrize(

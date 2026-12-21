@@ -742,6 +742,13 @@ def test_frontend_generic_web_prose_does_not_grant_shell_authority():
     assert "_explicitWorkspaceTarget" in workspace_line
 
 
+def test_frontend_respects_chat_mode_for_workspace_intent():
+    source = _CHAT_JS.read_text(encoding="utf-8")
+    assert "let isAgentMode = (toggleState.mode || 'chat') === 'agent';" in source
+    assert "if (!isAgentMode && workspaceAgentIntent)" not in source
+    assert "if (!isIncognito && !isAgentMode && documentModule && activeDocIdForSend)" not in source
+
+
 def test_frontend_sends_explicit_allow_web_search_false_in_agent_mode():
     """chat.js must send allow_web_search=false when web toggle is off in agent mode."""
     source = _CHAT_JS.read_text(encoding="utf-8")

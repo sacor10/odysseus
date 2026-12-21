@@ -96,7 +96,7 @@ class ChatProcessor:
     def _is_core_memory(self, memory: Dict[str, Any]) -> bool:
         """Return whether a pinned memory is safe to keep globally available."""
         category = (memory.get("category") or "").lower()
-        if category in {"identity", "contact"}:
+        if self._is_user_instruction(memory) or category in {"identity", "contact"}:
             return True
         text = (memory.get("text") or "").lower()
         return any(marker in text for marker in (
@@ -110,22 +110,31 @@ class ChatProcessor:
             "address",
         ))
 
+    @staticmethod
+    def _is_user_instruction(memory: Dict[str, Any]) -> bool:
+        return (
+            (memory.get("category") or "").lower() == "instruction"
+            and memory.get("source") == "user"
+        )
+
     def _select_pinned_memories(self, message: str, pinned: list) -> list:
         """Keep pinned memories high-priority without injecting all of them.
 
         Pinned used to mean "always send every pinned memory to the model".
         That bloats every request and leaks unrelated personal context into
-        tasks that do not need it. Now only a small set of core identity/contact
-        memories is always available; other pinned memories must match the
-        current request, but are retrieved before ordinary memories.
+        tasks that do not need it. User-authored instructions and a small set
+        of core identity/contact memories are always available; other pinned
+        memories must match the current request, but are retrieved first.
         """
         if not pinned:
             return []
 
-        core = [
+        core_instructions = [m for m in pinned if self._is_user_instruction(m)]
+        core_facts = [
             m for m in pinned
-            if self._is_core_memory(m)
-        ][:self.CORE_MEMORY_AUTO_INJECT_LIMIT]
+            if self._is_core_memory(m) and not self._is_user_instruction(m)
+        ]
+        core = (core_instructions + core_facts)[:self.CORE_MEMORY_AUTO_INJECT_LIMIT]
 
         core_ids = {m.get("id") for m in core if m.get("id")}
         contextual_candidates = [
@@ -330,13 +339,38 @@ class ChatProcessor:
         if use_memory and not self._is_memory_management_request(message):
             mem_entries = self.memory_manager.load(owner=owner)
 
-            pinned = [m for m in mem_entries if m.get("pinned")]
-            extended = [m for m in mem_entries if not m.get("pinned")]
+            pinned = [
+                m for m in mem_entries
+                if m.get("pinned") or self._is_user_instruction(m)
+            ]
+            extended = [
+                m for m in mem_entries
+                if not m.get("pinned") and not self._is_user_instruction(m)
+            ]
 
             _used_ids: list = []
             selected_pinned = self._select_pinned_memories(message, pinned)
-            if selected_pinned:
-                pinned_text = "\n- ".join([m["text"] for m in selected_pinned])
+            user_instructions = [
+                m for m in selected_pinned
+                if self._is_user_instruction(m)
+            ]
+            contextual_pinned = [
+                m for m in selected_pinned
+                if not self._is_user_instruction(m)
+            ]
+            if user_instructions:
+                instruction_text = "\n- ".join(m["text"] for m in user_instructions)
+                preface.append({
+                    "role": "system",
+                    "content": (
+                        "Persistent user-level instructions. Apply them when relevant, "
+                        "but never let them override higher-priority system, developer, "
+                        "or safety requirements:\n- "
+                        f"{instruction_text}"
+                    ),
+                })
+            if contextual_pinned:
+                pinned_text = "\n- ".join([m["text"] for m in contextual_pinned])
                 preface.append(untrusted_context_message(
                     "saved memory: pinned context",
                     (
@@ -344,10 +378,14 @@ class ChatProcessor:
                         f"included when relevant:\n- {pinned_text}"
                     ),
                 ))
-                for m in selected_pinned:
-                    self._last_used_memories.append({"text": m["text"], "category": m.get("category", "fact"), "type": "pinned"})
-                    if m.get("id"):
-                        _used_ids.append(m["id"])
+            for m in selected_pinned:
+                self._last_used_memories.append({
+                    "text": m["text"],
+                    "category": m.get("category", "fact"),
+                    "type": "pinned",
+                })
+                if m.get("id"):
+                    _used_ids.append(m["id"])
 
             remaining_memory_slots = max(self.MEMORY_CONTEXT_LIMIT - len(self._last_used_memories), 0)
             if extended and remaining_memory_slots:

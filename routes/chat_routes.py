@@ -2634,9 +2634,8 @@ def setup_chat_routes(
             or (_explicit_web_intent and not _explicit_personal_store_intent)
             or _search_enabled
         )
-        # Intent auto-escalation: if the user is clearly asking the assistant
-        # to create a todo, reminder, or calendar event, promote chat → agent
-        # for this turn so the LLM has access to manage_notes / manage_calendar.
+        # Intent auto-escalation: if the user asks for a personal-data lookup
+        # or action, promote chat → agent so the LLM can use the relevant tool.
         # This is a LIGHT promotion — see the disabled_tools block below, which
         # withholds shell/code/file tools so the model doesn't try to `bash`
         # its way through a plain chat request (and fail, especially with the

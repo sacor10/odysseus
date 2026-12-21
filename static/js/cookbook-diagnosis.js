@@ -279,8 +279,8 @@ async function _clearGpuProcesses(panel) {
 export const ERROR_PATTERNS = [
   {
     pattern: /tmux is required|tmux.*not found|tmux:\s*command not found|command not found:\s*tmux|No such file or directory:\s*['"]?tmux/i,
-    message: 'tmux is missing on this server.',
-    suggestion: 'Suggested action: open Dependencies and install tmux on the selected server.',
+    message: 'This task started a tmux-based runner, but tmux was not available.',
+    suggestion: 'Local Windows Cookbook jobs use a detached runner and do not need tmux; retry in the updated app. Remote Linux servers do need tmux.',
     fixes: [
       { label: 'Open tmux dependency', action: () => _openCookbookDependencies('tmux') },
       { label: 'Copy apt install', action: () => _copyText('sudo apt install -y tmux') },

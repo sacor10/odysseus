@@ -61,7 +61,7 @@ def test_sanitize_keeps_no_prose_assistant_tool_call_message():
     assert tool["tool_call_id"] == assistant["tool_calls"][0]["id"]
 
 
-def test_sanitize_merges_consecutive_user_messages():
+def test_sanitize_merges_consecutive_user_and_assistant_messages():
     messages = [
         {"role": "system", "content": "System message 1"},
         {"role": "system", "content": "System message 2"},
@@ -74,16 +74,38 @@ def test_sanitize_merges_consecutive_user_messages():
     ]
     out = _sanitize_llm_messages(messages)
 
-    # Consecutive user messages are merged into one.
-    # Consecutive system/assistant messages are left as-is.
+    # User and assistant turns must alternate for strict local chat templates.
+    # System messages are consolidated by the callers.
     # Orphan tool messages (no preceding assistant with tool_calls) are
     # dropped by the adjacency repair pass per the OpenAI spec.
-    assert len(out) == 5
+    assert len(out) == 4
     assert out[0] == {"role": "system", "content": "System message 1"}
     assert out[1] == {"role": "system", "content": "System message 2"}
     assert out[2] == {"role": "user", "content": "User message 1\n\nUser message 2"}
-    assert out[3] == {"role": "assistant", "content": "Assistant message 1"}
-    assert out[4] == {"role": "assistant", "content": "Assistant message 2"}
+    assert out[3] == {
+        "role": "assistant",
+        "content": "Assistant message 1\n\nAssistant message 2",
+    }
+
+
+def test_sanitize_merges_assistant_text_before_tool_call():
+    messages = [
+        {"role": "user", "content": "Run the check"},
+        {"role": "assistant", "content": "I will run it."},
+        {
+            "role": "assistant",
+            "content": None,
+            "tool_calls": [{"id": "c1", "type": "function"}],
+        },
+        {"role": "tool", "content": "passed", "tool_call_id": "c1"},
+    ]
+
+    out = _sanitize_llm_messages(messages)
+
+    assert [message["role"] for message in out] == ["user", "assistant", "tool"]
+    assert out[1]["content"] == "I will run it."
+    assert out[1]["tool_calls"] == [{"id": "c1", "type": "function"}]
+    assert out[2]["tool_call_id"] == "c1"
 
 
 def test_sanitize_merges_search_results_and_user_query():

@@ -19,6 +19,20 @@ def _reset_bash_cache(monkeypatch):
     monkeypatch.setattr(platform_compat, "_BASH_PROBED", False)
 
 
+def test_hidden_subprocess_kwargs_suppress_windows_console(monkeypatch):
+    monkeypatch.setattr(platform_compat, "IS_WINDOWS", True)
+
+    assert platform_compat.hidden_subprocess_kwargs() == {
+        "creationflags": getattr(platform_compat.subprocess, "CREATE_NO_WINDOW", 0x08000000)
+    }
+
+
+def test_hidden_subprocess_kwargs_leave_non_windows_unchanged(monkeypatch):
+    monkeypatch.setattr(platform_compat, "IS_WINDOWS", False)
+
+    assert platform_compat.hidden_subprocess_kwargs() == {}
+
+
 def test_find_bash_tries_windows_exe_suffix(monkeypatch):
     _reset_bash_cache(monkeypatch)
     monkeypatch.setattr(platform_compat, "IS_WINDOWS", True)

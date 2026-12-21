@@ -24,6 +24,15 @@ import platform
 
 IS_WINDOWS = os.name == "nt"
 IS_POSIX = not IS_WINDOWS
+
+
+def hidden_subprocess_kwargs() -> dict:
+    """Return subprocess options that prevent console windows on Windows."""
+    if IS_WINDOWS:
+        return {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)}
+    return {}
+
+
 # Allows APFEL support and ARM-native binary recommendations on Apple Silicon Macs.
 IS_APPLE_SILICON = (
     IS_POSIX
@@ -436,6 +445,7 @@ def run_ssh_command(
         timeout=timeout,
         capture_output=True,
         text=text,
+        **hidden_subprocess_kwargs(),
     )
 
 

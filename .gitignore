@@ -59,6 +59,8 @@ services/data/
 Thumbs.db
 
 # Build artifacts
+build-*/
+dist-*/
 *.cache
 cache/
 output.txt.txt

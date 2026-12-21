@@ -352,6 +352,24 @@ def _package_status_note(name: str, probe: dict) -> str:
     return ""
 
 
+def _find_local_llama_server() -> str | None:
+    """Find a native llama-server, including Odysseus's local Windows install paths."""
+    server = shutil.which("llama-server")
+    if server:
+        return server
+    if not IS_WINDOWS:
+        return None
+    home = Path.home()
+    candidates = (
+        home / "llama.cpp" / "build-cuda" / "bin" / "Release" / "llama-server.exe",
+        home / "llama.cpp" / "build" / "bin" / "Release" / "llama-server.exe",
+        home / "llama.cpp" / "build" / "bin" / "Debug" / "llama-server.exe",
+        home / "llama.cpp" / "build" / "bin" / "llama-server.exe",
+        home / "bin" / "llama-server.exe",
+    )
+    return next((str(path) for path in candidates if path.is_file()), None)
+
+
 def _package_pip_update_status(
     pkg: dict, probe: dict | None = None
 ) -> PackageUpdateStatus:
@@ -1864,13 +1882,13 @@ def setup_shell_routes() -> APIRouter:
                     )
                 else:
                     pkg["installed"] = shutil.which(pkg["name"]) is not None
-            elif pkg["name"] == "llama_cpp" and shutil.which("llama-server"):
+            elif pkg["name"] == "llama_cpp" and (
+                native_server := _find_local_llama_server()
+            ):
                 pkg["installed"] = True
-                pkg["status_note"] = (
-                    f"native llama-server: {shutil.which('llama-server')}"
-                )
+                pkg["status_note"] = f"native llama-server: {native_server}"
                 probe = {
-                    "binaries": {"llama-server": shutil.which("llama-server")},
+                    "binaries": {"llama-server": native_server},
                     "dists": {},
                 }
             elif pkg["name"] == "vllm":
@@ -2100,6 +2118,13 @@ def setup_shell_routes() -> APIRouter:
         pkgs = [str(p).strip() for p in raw if str(p).strip() in ALLOWED]
         if not pkgs:
             return {"ok": False, "error": "no installable packages requested (allowlist: " + ", ".join(sorted(ALLOWED)) + ")"}
+        if IS_WINDOWS and not host:
+            raise HTTPException(
+                400,
+                "Native Windows does not support installing these Linux system packages. "
+                "Local Cookbook downloads and jobs do not require tmux; choose a remote "
+                "Linux server to install OS-level dependencies.",
+            )
         # Re-map to the right package name per OS. apt/dpkg use the names
         # as-is; pacman has base-devel for build-essential, etc.
         def _apt(names): return list(names)

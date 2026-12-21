@@ -127,7 +127,10 @@ def test_local_windows_llamacpp_prefers_native_llama_server():
     assert "const _curHost = _targetHost;" in text
     assert "const _localWindows = _isWin && !_envState.remoteHost;" not in text
     assert "const gpuId = (f.gpus || f.gpu_id || '').toString().trim();" in text
-    assert "const _lcServer = `${lcPrefix}llama-server --model" in text
+    assert "const _llamaBindHost = _envState.remoteHost ? '0.0.0.0' : '127.0.0.1';" in text
+    assert "--host ${_llamaBindHost}" in text
+    hwfit = (ROOT / "static" / "js" / "cookbook-hwfit.js").read_text(encoding="utf-8")
+    assert "const bindHost = host ? '0.0.0.0' : '127.0.0.1';" in hwfit
     assert "if (_localWindows) {" in text
     assert "cmd += _lcServer;" in text
     assert '"llama-server.exe"' in helpers

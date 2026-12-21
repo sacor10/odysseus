@@ -20,3 +20,10 @@ def test_terse_timed_calendar_create_promotes_to_calendar():
 
     assert intent.needs_tools
     assert intent.category == "calendar"
+
+
+def test_personal_schedule_question_promotes_to_calendar():
+    intent = classify_tool_intent("What is my schedule for next week?")
+
+    assert intent.needs_tools
+    assert intent.category == "calendar"

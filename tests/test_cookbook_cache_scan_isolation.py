@@ -30,7 +30,10 @@ async def test_concurrent_cache_scans_keep_their_own_directories(monkeypatch, tm
             async def communicate(self, input=None):
                 await asyncio.wait_for(ready.wait(), timeout=2)
                 source = input.decode() if input is not None else Path(args[-1]).read_text()
-                selected = next(directory for directory in directories if directory in source)
+                selected = next(
+                    directory for directory in directories
+                    if repr(directory)[1:-1] in source
+                )
                 return json.dumps([{'repo_id': selected, 'size_bytes': 16,
                                     'nb_files': 1, 'has_incomplete': False}]).encode(), b''
         return Process()
@@ -61,6 +64,71 @@ async def test_cache_scan_rejection_never_launches_process(monkeypatch, authoriz
             headers={INTERNAL_TOOL_HEADER: INTERNAL_TOOL_TOKEN} if authorized else {}) as client:
         response = await client.get('/api/model/cached', params=params)
     assert response.status_code == (400 if authorized else 403)
+
+
+@pytest.mark.asyncio
+async def test_frozen_local_cache_scan_uses_host_python(monkeypatch):
+    app = FastAPI()
+    app.include_router(routes.setup_cookbook_routes())
+    host_python = routes.sys.executable
+    app_executable = r"C:\Odysseus\Odysseus.exe"
+    monkeypatch.setattr(routes.sys, 'frozen', True, raising=False)
+    monkeypatch.setattr(routes.sys, 'executable', app_executable)
+    monkeypatch.setattr(
+        routes, 'which_tool',
+        lambda name: host_python if name == 'python' else None,
+    )
+    started = []
+
+    async def spawn(*args, **kwargs):
+        started.append(args)
+
+        class Process:
+            returncode = 0
+
+            async def communicate(self, input=None):
+                return b'[]', b''
+
+        return Process()
+
+    monkeypatch.setattr(routes.asyncio, 'create_subprocess_exec', spawn)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url='http://test',
+        headers={INTERNAL_TOOL_HEADER: INTERNAL_TOOL_TOKEN},
+    ) as client:
+        response = await client.get('/api/model/cached')
+
+    assert response.status_code == 200
+    assert response.json()['models'] == []
+    assert started[0][0] == host_python
+    assert started[0][0] != app_executable
+
+
+@pytest.mark.asyncio
+async def test_frozen_local_cache_scan_rejects_windows_store_python_alias(monkeypatch):
+    app = FastAPI()
+    app.include_router(routes.setup_cookbook_routes())
+    monkeypatch.setattr(routes.sys, 'frozen', True, raising=False)
+    monkeypatch.setattr(routes.sys, 'executable', r"C:\Odysseus\Odysseus.exe")
+    monkeypatch.setattr(
+        routes, 'which_tool',
+        lambda name: r"C:\Users\user\AppData\Local\Microsoft\WindowsApps\python.exe",
+    )
+
+    async def spawn(*args, **kwargs):
+        pytest.fail('A Windows Store app alias must not be executed as Python')
+
+    monkeypatch.setattr(routes.asyncio, 'create_subprocess_exec', spawn)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url='http://test',
+        headers={INTERNAL_TOOL_HEADER: INTERNAL_TOOL_TOKEN},
+    ) as client:
+        response = await client.get('/api/model/cached')
+
+    assert response.status_code == 200
+    assert 'Python 3 executable on PATH' in response.json()['error']
 
 
 @pytest.mark.asyncio

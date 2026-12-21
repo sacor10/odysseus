@@ -17,6 +17,7 @@ import pytest
 
 from core.platform_compat import pid_alive
 from routes.shell_routes import (
+    _find_local_llama_server,
     _find_line_break,
     _host_docker_access_enabled,
     _import_optional_dependency_for_status,
@@ -33,6 +34,45 @@ from routes.shell_routes import (
     DOCKER_IN_CONTAINER_HINT,
 )
 from tests.helpers.unix_sockets import bound_unix_socket
+
+
+def test_find_local_llama_server_uses_odysseus_windows_cuda_path(monkeypatch, tmp_path):
+    import routes.shell_routes as shell_routes
+
+    server = tmp_path / "llama.cpp" / "build-cuda" / "bin" / "Release" / "llama-server.exe"
+    server.parent.mkdir(parents=True)
+    server.write_bytes(b"test")
+    monkeypatch.setattr(shell_routes, "IS_WINDOWS", True)
+    monkeypatch.setattr(shell_routes.Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(shell_routes.shutil, "which", lambda _name: None)
+
+    assert _find_local_llama_server() == str(server)
+
+
+def test_local_windows_system_dependencies_return_actionable_error(monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    import routes.shell_routes as shell_routes
+
+    monkeypatch.setattr(shell_routes, "IS_WINDOWS", True)
+    monkeypatch.setattr(shell_routes, "_require_admin", lambda _request: None)
+
+    async def _unexpected_subprocess(*_args, **_kwargs):
+        raise AssertionError("Windows local dependency install must not start a shell")
+
+    monkeypatch.setattr(
+        shell_routes.asyncio, "create_subprocess_exec", _unexpected_subprocess
+    )
+    app = FastAPI()
+    app.include_router(shell_routes.setup_shell_routes())
+
+    response = TestClient(app).post(
+        "/api/cookbook/install-system-deps", json={"packages": ["tmux"]}
+    )
+
+    assert response.status_code == 400
+    assert "Native Windows" in response.json()["detail"]
+    assert "do not require tmux" in response.json()["detail"]
 
 
 def test_shell_routes_import_without_posix_pty_modules(monkeypatch):

@@ -2074,8 +2074,8 @@ def _sanitize_llm_messages(messages: List[Dict]) -> List[Dict]:
             logger.debug("Pruned unanswered assistant tool_calls before provider request")
         i = j
 
-    # Merge consecutive user messages to satisfy strict role alternation
-    # requirements after invalid tool-call fragments have been removed.
+    # Merge consecutive user/assistant messages to satisfy strict role
+    # alternation requirements after invalid tool-call fragments are removed.
     merged: List[Dict] = []
     for item in repaired:
         if not merged:
@@ -2083,18 +2083,24 @@ def _sanitize_llm_messages(messages: List[Dict]) -> List[Dict]:
             continue
 
         last = merged[-1]
-        if last.get("role") == "user" and item.get("role") == "user":
-            if _is_untrusted_context_content(last.get("content")):
+        role = item.get("role")
+        if role in {"user", "assistant"} and last.get("role") == role:
+            if role == "user" and _is_untrusted_context_content(last.get("content")):
                 merged.append({"role": "assistant", "content": _REFERENCE_CONTEXT_BOUNDARY})
                 merged.append(item)
                 continue
+            if role == "assistant" and any(
+                message.get("function_call") for message in (last, item)
+            ):
+                merged.append(item)
+                continue
+
             last_copy = dict(last)
             lc = last_copy.get("content")
             ic = item.get("content")
             if isinstance(lc, list) or isinstance(ic, list):
-                # Preserve multimodal content blocks (e.g. an image part) by
-                # concatenating the block lists. str()-ing a list turned an
-                # image message into its Python repr and dropped the image.
+                # Preserve multimodal content blocks instead of str()-ing a
+                # list into its Python repr and dropping the content.
                 merged_blocks = _as_content_blocks(lc) + _as_content_blocks(ic)
                 if merged_blocks:
                     last_copy["content"] = merged_blocks
@@ -2108,6 +2114,21 @@ def _sanitize_llm_messages(messages: List[Dict]) -> List[Dict]:
                     last_copy["content"] = new_content
                 else:
                     last_copy.pop("content", None)
+            if role == "assistant":
+                tool_calls = []
+                for message in (last, item):
+                    if isinstance(message.get("tool_calls"), list):
+                        tool_calls.extend(message["tool_calls"])
+                if tool_calls:
+                    last_copy["tool_calls"] = tool_calls
+                    if "content" not in last_copy:
+                        last_copy["content"] = None
+                left_reasoning = str(last_copy.get("reasoning_content") or "")
+                right_reasoning = str(item.get("reasoning_content") or "")
+                if right_reasoning:
+                    last_copy["reasoning_content"] = "\n\n".join(
+                        part for part in (left_reasoning, right_reasoning) if part
+                    )
             merged[-1] = last_copy
         else:
             merged.append(item)

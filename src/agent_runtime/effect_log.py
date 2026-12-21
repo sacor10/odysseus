@@ -10,13 +10,13 @@ outcome with possible impact. Reload never manufactures success and never
 upgrades an old report to fresh state.
 
 Several writers may append to one log (another ``EffectLog`` object, thread or
-process settling a background launch). Each append takes an exclusive advisory
-lock on the file, merges every durable record other writers appended, allocates
-the next position from that merged tail, checks the record against the merged
-history, then appends and fsyncs before releasing the lock. Positions therefore
-stay unique and a settled outcome is never appended twice. Cross-process
-exclusion relies on POSIX ``flock``; directory fsync relies on POSIX directory
-semantics. Neither is claimed where the platform does not provide it.
+process settling a background launch). Each append takes a per-path process
+lock and, where available, an exclusive OS file lock, merges every durable
+record other writers appended, allocates the next position from that merged
+tail, checks the record against the merged history, then appends and fsyncs
+before releasing the lock. Positions therefore stay unique and a settled
+outcome is never appended twice. Directory fsync relies on POSIX directory
+semantics.
 """
 from __future__ import annotations
 
@@ -30,10 +30,15 @@ import threading
 import weakref
 from typing import Any, Callable
 
-try:  # POSIX only; elsewhere exclusion is per process.
+try:  # POSIX file locks.
     import fcntl
 except ImportError:  # pragma: no cover - non-POSIX hosts
     fcntl = None
+
+try:  # Windows byte-range file locks.
+    import msvcrt
+except ImportError:  # pragma: no cover - non-Windows hosts
+    msvcrt = None
 
 from src.constants import DATA_DIR
 from src.agent_runtime.effects import (
@@ -47,6 +52,41 @@ EFFECTS_DIR = os.path.join(DATA_DIR, "effects")
 _RUN_ID = re.compile(r"[a-f0-9]{32}")
 _TYPES = {"claim": EffectClaim, "outcome": EffectOutcome, "observation": Observation}
 _VERSION = 1
+_PATH_LOCKS: weakref.WeakValueDictionary[str, Any] = weakref.WeakValueDictionary()
+_PATH_LOCKS_LOCK = threading.Lock()
+
+
+@contextmanager
+def _process_file_lock(path: Path):
+    key = os.path.normcase(os.path.abspath(os.fspath(path)))
+    with _PATH_LOCKS_LOCK:
+        lock = _PATH_LOCKS.get(key)
+        if lock is None:
+            lock = threading.RLock()
+            _PATH_LOCKS[key] = lock
+    with lock:
+        yield
+
+
+@contextmanager
+def _file_lock(descriptor: int, *, shared: bool = False):
+    if fcntl is not None:
+        fcntl.flock(descriptor, fcntl.LOCK_SH if shared else fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(descriptor, fcntl.LOCK_UN)
+        return
+    if msvcrt is not None:
+        os.lseek(descriptor, 0, os.SEEK_SET)
+        msvcrt.locking(descriptor, msvcrt.LK_LOCK, 1)
+        try:
+            yield
+        finally:
+            os.lseek(descriptor, 0, os.SEEK_SET)
+            msvcrt.locking(descriptor, msvcrt.LK_UNLCK, 1)
+        return
+    yield
 
 
 def _fsync_directory(directory: str | os.PathLike) -> None:
@@ -242,18 +282,21 @@ class EffectLog:
     def _locked(self):
         """Hold the file exclusively with every durable record merged."""
         assert self.path is not None
-        _ensure_directory(self.path.parent)
-        flags = os.O_RDWR | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
-        descriptor = os.open(self.path, flags, 0o600)
-        try:
-            if fcntl is not None:
-                fcntl.flock(descriptor, fcntl.LOCK_EX)
-            self._read_tail(descriptor, repair=True)
-            self._descriptor = descriptor
-            yield
-        finally:
-            self._descriptor = None
-            os.close(descriptor)  # releases the lock
+        with _process_file_lock(self.path):
+            _ensure_directory(self.path.parent)
+            flags = (os.O_RDWR | os.O_APPEND | os.O_CREAT | getattr(os, "O_BINARY", 0)
+                     | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0))
+            descriptor = os.open(self.path, flags, 0o600)
+            try:
+                with _file_lock(descriptor):
+                    self._read_tail(descriptor, repair=True)
+                    self._descriptor = descriptor
+                    try:
+                        yield
+                    finally:
+                        self._descriptor = None
+            finally:
+                os.close(descriptor)
 
     def _write(self, kind: str, record: Any) -> None:
         """Append one record under the held lock and make it durable."""
@@ -352,26 +395,28 @@ class EffectLog:
         return self._append("observation", lambda seq, _h: Observation(sequence=seq, **fields), required=False)
 
     def refresh(self) -> None:
-        """Merge records other writers appended (shared lock, no repair)."""
+        """Merge other writers' records under an OS lock without repairing."""
         if self.path is None:
             return
         with self._lock:
-            try:
-                descriptor = os.open(self.path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
-                                     | getattr(os, "O_CLOEXEC", 0))
-            except FileNotFoundError:
-                return
-            except OSError:
-                self.degraded = True
-                return
-            try:
-                if fcntl is not None:
-                    fcntl.flock(descriptor, fcntl.LOCK_SH)
-                self._read_tail(descriptor, repair=False)
-            except OSError:
-                self.degraded = True
-            finally:
-                os.close(descriptor)
+            with _process_file_lock(self.path):
+                flags = ((os.O_RDWR if msvcrt is not None else os.O_RDONLY)
+                         | getattr(os, "O_BINARY", 0))
+                flags |= getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+                try:
+                    descriptor = os.open(self.path, flags)
+                except FileNotFoundError:
+                    return
+                except OSError:
+                    self.degraded = True
+                    return
+                try:
+                    with _file_lock(descriptor, shared=True):
+                        self._read_tail(descriptor, repair=False)
+                except OSError:
+                    self.degraded = True
+                finally:
+                    os.close(descriptor)
 
     def history(self) -> EffectHistory:
         self.refresh()
@@ -393,25 +438,32 @@ class EffectLog:
         """
         log = cls(run_id, directory=directory)
         assert log.path is not None
-        try:
-            descriptor = os.open(log.path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0))
-        except FileNotFoundError:
-            return log
-        except OSError as error:
-            raise EffectPersistenceError("Effect log is unreadable") from error
-        try:
-            if fcntl is not None:
-                fcntl.flock(descriptor, fcntl.LOCK_SH)
-            info = os.fstat(descriptor)
-            if info.st_nlink != 1 or not stat.S_ISREG(info.st_mode):
-                raise EffectPersistenceError("Effect log is aliased")
-            with os.fdopen(descriptor, "rb") as stream:
-                descriptor = None
-                raw = stream.read()
-        except OSError as error:
-            raise EffectPersistenceError("Effect log is unreadable") from error
-        finally:
-            if descriptor is not None:
+        with _process_file_lock(log.path):
+            flags = ((os.O_RDWR if msvcrt is not None else os.O_RDONLY)
+                     | getattr(os, "O_BINARY", 0))
+            flags |= getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+            try:
+                descriptor = os.open(log.path, flags)
+            except FileNotFoundError:
+                return log
+            except OSError as error:
+                raise EffectPersistenceError("Effect log is unreadable") from error
+            try:
+                with _file_lock(descriptor, shared=True):
+                    info = os.fstat(descriptor)
+                    if info.st_nlink != 1 or not stat.S_ISREG(info.st_mode):
+                        raise EffectPersistenceError("Effect log is aliased")
+                    remaining, chunks = info.st_size, []
+                    while remaining:
+                        chunk = os.read(descriptor, remaining)
+                        if not chunk:
+                            break
+                        chunks.append(chunk)
+                        remaining -= len(chunk)
+                    raw = b"".join(chunks)
+            except OSError as error:
+                raise EffectPersistenceError("Effect log is unreadable") from error
+            finally:
                 os.close(descriptor)
         complete = raw[:raw.rfind(b"\n") + 1]  # drop a torn final write
         for line in complete.splitlines():
