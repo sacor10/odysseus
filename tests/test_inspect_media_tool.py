@@ -1667,6 +1667,23 @@ def test_inspect_media_rejects_out_of_range_pdf_page_list(tmp_path: Path):
     assert "between 1 and 1" in result["error"]
 
 
+def test_desktop_transcription_does_not_accept_an_agent_selected_model(tmp_path: Path, monkeypatch):
+    source = tmp_path / "dialogue.mp4"
+    source.write_bytes(b"fixture")
+    monkeypatch.setenv("ODYSSEUS_DESKTOP_LOCAL", "1")
+    monkeypatch.delenv("ODYSSEUS_STT_MODEL", raising=False)
+    token = _active_workspace.set(str(tmp_path))
+    try:
+        result = asyncio.run(TranscribeMediaTool().execute(json.dumps({
+            "path": "/workspace/dialogue.mp4", "model": "tiny",
+        }), {}))
+    finally:
+        _active_workspace.reset(token)
+
+    assert result["exit_code"] == 1
+    assert "Select the speech model explicitly" in result["error"]
+
+
 def test_transcribe_media_returns_timestamped_local_segments(tmp_path: Path, monkeypatch):
     from types import SimpleNamespace
     from src.agent_tools import media_tools

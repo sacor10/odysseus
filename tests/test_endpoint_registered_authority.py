@@ -118,6 +118,122 @@ def test_model_catalog_chat_url_resolves_to_registered_endpoint(registered_db, e
         assert resolver.resolve_endpoint_runtime(endpoint, owner="alice") == (base, "server-secret")
 
 
+def test_launcher_connection_registers_once_for_admin_without_changing_existing_default(
+    registered_db, monkeypatch
+):
+    import routes.shell_routes as shell_routes
+
+    monkeypatch.setattr(shell_routes, "_require_admin", lambda request: None)
+    monkeypatch.setattr(model_routes, "require_admin", lambda request: None)
+    monkeypatch.setattr(model_routes, "_probe_endpoint", lambda *args, **kwargs: ["model.gguf"])
+    settings = {"default_endpoint_id": "lan", "default_model": "model"}
+    monkeypatch.setattr(model_routes, "_load_settings", lambda: dict(settings))
+    monkeypatch.setattr(model_routes, "_save_settings", lambda value: settings.update(value))
+    request = _request()
+    request.app.state.launcher_model_status = lambda: {
+        "status": "ready", "base_url": "http://127.0.0.1:8000/v1",
+        "model": "model.gguf", "started_by_launcher": True,
+    }
+    connect = _route(model_routes.setup_model_routes(MagicMock()), "POST", "/api/model-endpoints/connect-launcher")
+
+    first = connect(request)
+    second = connect(request)
+
+    assert first["id"] == second["id"]
+    assert settings == {"default_endpoint_id": "lan", "default_model": "model"}
+    with registered_db() as db:
+        endpoints = db.query(database.ModelEndpoint).filter_by(base_url="http://127.0.0.1:8000/v1").all()
+        assert len(endpoints) == 1
+        assert endpoints[0].owner == "alice"
+        assert endpoints[0].is_enabled is True
+        assert endpoints[0].cached_models == '["model.gguf"]'
+
+
+def test_launcher_connection_sets_default_for_fresh_install(registered_db, monkeypatch):
+    import routes.shell_routes as shell_routes
+
+    monkeypatch.setattr(shell_routes, "_require_admin", lambda request: None)
+    monkeypatch.setattr(model_routes, "require_admin", lambda request: None)
+    monkeypatch.setattr(model_routes, "_probe_endpoint", lambda *args, **kwargs: ["model.gguf"])
+    settings = {}
+    monkeypatch.setattr(model_routes, "_load_settings", lambda: dict(settings))
+    monkeypatch.setattr(model_routes, "_save_settings", lambda value: settings.update(value))
+    request = _request()
+    request.app.state.launcher_model_status = lambda: {
+        "status": "ready", "base_url": "http://127.0.0.1:8000/v1",
+        "model": "model.gguf", "started_by_launcher": True,
+    }
+    connect = _route(model_routes.setup_model_routes(MagicMock()), "POST", "/api/model-endpoints/connect-launcher")
+
+    endpoint = connect(request)
+
+    assert settings["default_endpoint_id"] == endpoint["id"]
+    assert settings["default_model"] == "model.gguf"
+
+
+def test_launcher_connection_respects_disabled_existing_endpoint(registered_db, monkeypatch):
+    import routes.shell_routes as shell_routes
+
+    monkeypatch.setattr(shell_routes, "_require_admin", lambda request: None)
+    monkeypatch.setattr(model_routes, "require_admin", lambda request: None)
+    with registered_db() as db:
+        db.add(database.ModelEndpoint(
+            id="disabled-launcher", name="Local", owner="alice",
+            base_url="http://localhost:8000/v1", is_enabled=False,
+        ))
+        db.commit()
+    request = _request()
+    request.app.state.launcher_model_status = lambda: {
+        "status": "ready", "base_url": "http://127.0.0.1:8000/v1",
+        "model": "model.gguf", "started_by_launcher": True,
+    }
+    connect = _route(model_routes.setup_model_routes(MagicMock()), "POST", "/api/model-endpoints/connect-launcher")
+
+    with pytest.raises(HTTPException) as exc:
+        connect(request)
+    assert exc.value.status_code == 409
+    with registered_db() as db:
+        assert db.get(database.ModelEndpoint, "disabled-launcher").is_enabled is False
+        assert db.query(database.ModelEndpoint).filter_by(base_url="http://127.0.0.1:8000/v1").count() == 0
+
+
+def test_launcher_connection_does_not_register_an_unready_model(registered_db, monkeypatch):
+    import routes.shell_routes as shell_routes
+
+    monkeypatch.setattr(shell_routes, "_require_admin", lambda request: None)
+    monkeypatch.setattr(model_routes, "require_admin", lambda request: None)
+    request = _request()
+    request.app.state.launcher_model_status = lambda: {
+        "status": "stopped", "base_url": "http://127.0.0.1:8000/v1",
+        "model": "model.gguf", "started_by_launcher": True,
+    }
+    connect = _route(model_routes.setup_model_routes(MagicMock()), "POST", "/api/model-endpoints/connect-launcher")
+
+    with pytest.raises(HTTPException) as exc:
+        connect(request)
+    assert exc.value.status_code == 503
+    with registered_db() as db:
+        assert db.query(database.ModelEndpoint).filter_by(base_url="http://127.0.0.1:8000/v1").count() == 0
+
+
+def test_launcher_connection_requires_admin_before_probing(registered_db, monkeypatch):
+    monkeypatch.setenv("AUTH_ENABLED", "true")
+    request = _request(owner="bob")
+    probe = MagicMock()
+    request.app.state.launcher_model_status = probe
+    connect = _route(model_routes.setup_model_routes(MagicMock()), "POST", "/api/model-endpoints/connect-launcher")
+
+    with pytest.raises(HTTPException) as exc:
+        connect(request)
+    assert exc.value.status_code == 403
+    probe.assert_not_called()
+
+
+def test_launcher_connection_does_nothing_without_launcher(registered_db):
+    connect = _route(model_routes.setup_model_routes(MagicMock()), "POST", "/api/model-endpoints/connect-launcher")
+    assert connect(_request()) == {"available": False}
+
+
 @pytest.mark.parametrize("endpoint_id, base, chat_url", PROVIDER_CASES)
 def test_registered_provider_base_remains_valid(registered_db, endpoint_id, base, chat_url):
     with registered_db() as db:

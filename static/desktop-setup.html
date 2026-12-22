@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Set up Odysseus</title>
+  <link rel="stylesheet" href="/static/css/desktop-setup.css">
+  <script defer src="/static/js/desktop-setup.js"></script>
+</head>
+<body>
+  <main>
+    <h1>Welcome to Odysseus</h1>
+    <p>Choose a model to use for chat and agent tasks. Local use does not require an Odysseus account.</p>
+    <p>Setup checks connectivity only. Answer quality and agent tool support depend on the chosen model and are not verified.</p>
+    <p id="hardware-summary" class="info-box" hidden></p>
+    <label for="source">Where is your model?</label>
+    <select id="source">
+      <option value="">Choose a source</option>
+      <option value="download">Download a public model</option>
+      <option value="local_file">Use a GGUF model file</option>
+      <option value="local_server">Connect a local model server</option>
+      <option value="cloud">Connect a cloud provider</option>
+    </select>
+
+    <section id="download-panel" hidden>
+      <h2>Download a public model</h2>
+      <p>Enter a Hugging Face repository to inspect its available single-file GGUF models. Inspecting and downloading contacts Hugging Face. No account is used.</p>
+      <p id="download-destination" class="info-box" hidden></p>
+      <label for="repository">Repository (owner/name)</label>
+      <input id="repository" type="text" autocomplete="off" placeholder="owner/model-repository">
+      <button id="inspect-model" type="button">Inspect repository</button>
+      <p id="model-info"></p>
+      <a id="model-card" target="_blank" rel="noopener noreferrer" hidden>Review the model card and license</a>
+      <label for="download-file">Model file and download size</label>
+      <select id="download-file" disabled><option value="">Inspect a repository first</option></select>
+      <p>File size is only a minimum memory estimate. Additional RAM is required; compatibility and speed are not guaranteed. Fit labels are rough estimates only. The CPU runtime does not use a GPU.</p>
+      <label class="check"><input id="download-consent" type="checkbox"> I reviewed the model card and approve this download.</label>
+      <button id="download-model" type="button" disabled>Download selected model</button>
+    </section>
+
+    <section id="file-panel" hidden>
+      <h2>Local model file</h2>
+      <p>Choose a model file you already downloaded. Odysseus will check that it can answer before continuing.</p>
+      <label for="model-path">GGUF file path</label>
+      <div class="row"><input id="model-path" type="text" autocomplete="off"><button id="browse" type="button">Browse</button></div>
+      <label class="check"><input id="auto-start" type="checkbox" checked> Start this model when Odysseus starts</label>
+      <div class="runtime">
+        <p id="runtime-status">Checking the local model runtime...</p>
+        <p>Source: llama.cpp release b13584 (MIT license; bundled runtime libraries have their own licenses). <a href="https://github.com/ggml-org/llama.cpp/blob/master/LICENSE" target="_blank" rel="noopener noreferrer">Review license</a></p>
+        <label for="runtime-variant">Managed runtime</label>
+        <select id="runtime-variant">
+          <option value="cpu">CPU runtime (llama.cpp b13584, ~27 MB)</option>
+          <option value="vulkan">Vulkan GPU runtime (llama.cpp b13584, ~30 MB — NVIDIA/AMD/Intel GPUs)</option>
+        </select>
+        <label id="runtime-consent-label" class="check"><input id="runtime-consent" type="checkbox"><span id="runtime-consent-text"> I approve downloading and installing the CPU runtime (approximately 27 MB).</span></label>
+        <button id="install-runtime" type="button">Install CPU runtime</button>
+      </div>
+      <button id="start-file" type="button" class="primary">Start and verify model</button>
+    </section>
+
+    <section id="endpoint-panel" hidden>
+      <h2>Connect a model server</h2>
+      <p>Testing contacts the server you enter. After you select a model, verification sends it a short prompt; later chat and agent requests also go to that server. A server outside this computer receives that data, and a cloud provider may charge for it. This check does not verify agent tool support.</p>
+      <label for="endpoint-url">Server URL</label>
+      <input id="endpoint-url" type="url" placeholder="http://127.0.0.1:8000/v1" autocomplete="off">
+      <label for="endpoint-key">API key (optional)</label>
+      <input id="endpoint-key" type="password" autocomplete="off">
+      <button id="test-endpoint" type="button">Test connection</button>
+      <label for="endpoint-model">Model</label>
+      <select id="endpoint-model" disabled><option value="">Test the connection first</option></select>
+      <button id="start-endpoint" type="button" class="primary" disabled>Verify and continue</button>
+    </section>
+
+    <div class="status-row">
+      <p id="message" role="status" aria-live="polite"></p>
+      <button id="cancel-action" type="button" hidden>Cancel</button>
+    </div>
+  </main>
+</body>
+</html>

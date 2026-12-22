@@ -4,6 +4,7 @@
 import os
 import secrets
 from collections.abc import Mapping
+from urllib.parse import urlsplit
 
 from fastapi import HTTPException, Request
 from starlette.middleware.base import BaseHTTPMiddleware
@@ -80,6 +81,32 @@ def require_admin(request: Request):
     user = getattr(request.state, "current_user", None)
     if not user or not auth_mgr.is_admin(user):
         raise HTTPException(403, "Admin only")
+
+
+class DesktopLocalBoundaryMiddleware(BaseHTTPMiddleware):
+    """Keep the account-free desktop instance on its own loopback origin."""
+
+    async def dispatch(self, request: Request, call_next):
+        from src.auth_helpers import is_direct_loopback_request
+
+        try:
+            host = urlsplit("//" + request.headers.get("host", ""))
+            server = request.scope.get("server")
+            valid_host = (
+                host.hostname in {"localhost", "127.0.0.1", "::1"}
+                and host.username is None
+                and host.password is None
+                and not host.path
+                and not host.query
+                and not host.fragment
+                and server is not None
+                and (host.port or 80) == server[1]
+            )
+        except ValueError:
+            valid_host = False
+        if not valid_host or not is_direct_loopback_request(request):
+            return Response("Local desktop access only", status_code=403)
+        return await call_next(request)
 
 
 class SecurityHeadersMiddleware(BaseHTTPMiddleware):

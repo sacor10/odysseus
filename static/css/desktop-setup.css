@@ -1,0 +1,20 @@
+* { box-sizing: border-box; }
+body { margin: 0; background: #101520; color: #eef2fa; font: 16px/1.5 system-ui, sans-serif; }
+main { max-width: 720px; margin: 5vh auto; padding: 2rem; background: #1b2535; border-radius: 12px; }
+h1, h2 { line-height: 1.2; }
+p { color: #c5cede; }
+label { display: block; margin: 1rem 0 .35rem; font-weight: 600; }
+input, select, button { font: inherit; }
+input:not([type=checkbox]), select { width: 100%; padding: .65rem; background: #101520; color: #fff; border: 1px solid #8797b0; border-radius: 5px; }
+button { padding: .6rem 1rem; margin-top: .75rem; background: #394d69; color: #fff; border: 0; border-radius: 5px; cursor: pointer; }
+button:disabled { opacity: .5; cursor: not-allowed; }
+.primary { background: #416ed6; }
+.row { display: flex; gap: .5rem; }
+.row button { margin: 0; }
+.check { font-weight: normal; }
+.runtime { margin: 1.25rem 0; padding: 1rem; border: 1px solid #52647e; border-radius: 6px; }
+.runtime p { margin-top: 0; }
+.info-box { padding: .6rem .85rem; background: #101520; border: 1px solid #394d69; border-radius: 6px; font-size: .92rem; overflow-wrap: anywhere; }
+.status-row { display: flex; align-items: center; justify-content: space-between; gap: .75rem; margin-top: .75rem; }
+.status-row #cancel-action { margin-top: 0; flex: 0 0 auto; background: #5a3c43; }
+#message { white-space: pre-wrap; min-height: 1.5em; margin: 0; }

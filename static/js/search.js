@@ -29,7 +29,7 @@ export function getCurrentProvider() {
 }
 
 const _labels = {
-  searxng: 'SearXNG', brave: 'Brave', duckduckgo: 'DuckDuckGo',
+  searxng: 'SearXNG', brave: 'Brave', duckduckgo: 'DDGS web search',
   google_pse: 'Google', tavily: 'Tavily', serper: 'Serper',
   disabled: 'search (disabled)',
 };

@@ -2187,6 +2187,13 @@ class TranscribeMediaTool:
 
         explicit_model = str(args.get("model") or "").strip()
         configured_model = str(os.environ.get("ODYSSEUS_STT_MODEL") or "").strip()
+        if os.getenv("ODYSSEUS_DESKTOP_LOCAL") == "1" and (
+            not configured_model or (explicit_model and explicit_model != configured_model)
+        ):
+            return {
+                "error": "Select the speech model explicitly with ODYSSEUS_STT_MODEL before transcription.",
+                "exit_code": 1,
+            }
         if explicit_model:
             model_name = explicit_model
         elif configured_model:

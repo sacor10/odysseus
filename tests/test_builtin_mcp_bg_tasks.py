@@ -67,6 +67,43 @@ async def test_spawn_bg_holds_strong_ref_until_task_finishes(monkeypatch):
     assert task not in builtin_mcp._BG_TASKS
 
 
+async def test_desktop_does_not_download_npx_integrations_without_opt_in(monkeypatch):
+    builtin_mcp = _load_builtin_mcp(monkeypatch)
+    monkeypatch.setenv("ODYSSEUS_DESKTOP_LOCAL", "1")
+    monkeypatch.delenv("ODYSSEUS_ENABLE_DESKTOP_NPX_MCP", raising=False)
+    monkeypatch.setattr(builtin_mcp, "MCP_DISABLED", False)
+    monkeypatch.setattr(builtin_mcp, "_BUILTIN_SERVERS", {})
+    def unexpected_npx():
+        pytest.fail("NPX was invoked without desktop opt-in")
+    monkeypatch.setattr(builtin_mcp, "_find_npx", unexpected_npx)
+    await builtin_mcp.register_builtin_servers(object())
+
+
+async def test_frozen_builtin_mcp_uses_launcher_dispatch(monkeypatch, tmp_path):
+    builtin_mcp = _load_builtin_mcp(monkeypatch)
+    script = tmp_path / "memory.py"
+    script.touch()
+    monkeypatch.setenv("ODYSSEUS_DESKTOP_LOCAL", "1")
+    monkeypatch.delenv("ODYSSEUS_ENABLE_DESKTOP_NPX_MCP", raising=False)
+    monkeypatch.setattr(builtin_mcp, "MCP_DISABLED", False)
+    monkeypatch.setattr(builtin_mcp.sys, "frozen", True, raising=False)
+    monkeypatch.setattr(builtin_mcp, "get_app_root", lambda: str(tmp_path))
+    monkeypatch.setattr(builtin_mcp, "_BUILTIN_SERVERS", {"memory": ("memory.py", "Memory")})
+    calls = []
+
+    class Manager:
+        async def connect_server(self, **kwargs):
+            calls.append(kwargs)
+            return True
+
+        async def hold_owned_connection(self, server_id):
+            pass
+
+    await builtin_mcp.register_builtin_servers(Manager())
+    await asyncio.gather(*list(builtin_mcp._BG_TASKS))
+    assert calls[0]["args"] == ["--builtin-mcp", "memory"]
+
+
 async def test_npx_probe_reaps_subprocess_on_cancel(monkeypatch):
     builtin_mcp = _load_builtin_mcp(monkeypatch)
 

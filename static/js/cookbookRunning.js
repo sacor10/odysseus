@@ -424,6 +424,8 @@ function _selectTaskServer(task) {
 // new task's id so the next render collapses every other card and leaves only
 // the new one open. Consumed (cleared) by _renderRunningTab.
 let _soloExpandTaskId = null;
+let _launcherModel = null;
+let _launcherModelTimer = null;
 
 // Storage keys
 const TASKS_KEY = 'cookbook-tasks';
@@ -1425,6 +1427,7 @@ async function _syncFromServerImpl() {
     if (!res.ok) return false;
     const state = _normalizeState(await res.json());
     if (!state || !state.env) return false;
+    await _refreshLauncherModel();
 
     const localTasks = _loadTasks();
     const serverTasks = state.tasks || [];
@@ -2134,6 +2137,15 @@ export function _renderRunningTab() {
   body.querySelectorAll('.cookbook-task').forEach(_disposeTaskCard);
 
   const tasks = _loadTasks();
+  if (_launcherModel) {
+    tasks.unshift({
+      sessionId: 'odysseus-launcher-model',
+      name: _launcherModel.model,
+      type: 'serve',
+      status: _launcherModel.status,
+      _launcherManaged: true,
+    });
+  }
   const hasContent = tasks.length > 0;
   // Count anything that's really active: explicit 'running'/'queued' status,
   // OR a download whose tmux output is still showing live shard progress.
@@ -2142,6 +2154,7 @@ export function _renderRunningTab() {
   // even when the model is actively downloading on the host.
   const activeCount = tasks.filter(t =>
     t.status === 'running'
+    || t.status === 'ready'
     || t.status === 'queued'
     || _downloadOutputLooksActive(t)
   ).length;
@@ -2280,6 +2293,21 @@ export function _renderRunningTab() {
       const _srvColor = _serverColorForTaskGroup(key || 'local', allTasks);
       sec.insertAdjacentHTML('afterbegin', `<div class="cookbook-section-header${_srvColor ? ' has-server-color' : ''}" data-collapse="${bodyId}"${_serverHeaderStyle(_srvColor)}><svg class="cookbook-section-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><polyline points="6 9 12 15 18 9"/></svg><span class="cookbook-srv-status ${_secDot}" title="${_dotTitle}" style="flex-shrink:0;position:relative;top:0px;"></span><span class="cookbook-section-title" style="margin:0;">${esc(sg.name)}</span><button class="cookbook-btn cookbook-stop-all-btn" data-stop-server="${esc(key)}" title="Stop all running servers"><svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" stroke="none" aria-hidden="true" style="vertical-align:-1px;margin-right:4px;"><rect x="5" y="5" width="14" height="14" rx="1.5"/></svg>Stop all</button><button class="cookbook-btn cookbook-clear-btn" data-clear-server="${esc(key)}" title="Clear finished tasks"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-1px;margin-right:4px;"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>Clear finished</button></div><div id="${bodyId}" class="cookbook-section-body"></div>`);
     }
+  }
+
+  for (const [key, sg] of Object.entries(serverGroups)) {
+    const allTasks = [...sg.serve, ...sg.download];
+    const safeKey = (key || 'local').replace(/[^a-zA-Z0-9-]/g, '_');
+    const section = group.querySelector(`.cookbook-server-section-${safeKey}`);
+    const hasCookbookTasks = allTasks.some(t => !t._launcherManaged);
+    const stopButton = section?.querySelector('[data-stop-server]');
+    const clearButton = section?.querySelector('[data-clear-server]');
+    if (stopButton) {
+      stopButton.style.display = hasCookbookTasks ? '' : 'none';
+      stopButton.title = 'Stop Cookbook-managed tasks';
+      stopButton.lastChild.textContent = allTasks.some(t => t._launcherManaged) ? 'Stop Cookbook tasks' : 'Stop all';
+    }
+    if (clearButton) clearButton.style.display = hasCookbookTasks ? '' : 'none';
   }
 
   // Wire clear all buttons
@@ -2443,6 +2471,25 @@ export function _renderRunningTab() {
   // Add new task entries
   for (const task of tasks) {
     if (existingIds.has(task.sessionId)) continue;
+
+    if (task._launcherManaged) {
+      const el = document.createElement('div');
+      el.className = 'cookbook-task';
+      el.dataset.taskId = task.sessionId;
+      el.dataset.status = task.status;
+      const description = _launcherModel.started_by_launcher
+        ? 'Started by Odysseus. Exit from the tray to stop it.'
+        : 'Existing server reused by Odysseus; managed outside the launcher.';
+      el.innerHTML = `<div class="cookbook-task-header">
+        <span class="cookbook-task-type" data-type="serve">serve</span>
+        <span class="cookbook-task-name">${esc(task.name)}</span>
+        <span class="cookbook-task-status ${task.status === 'ready' ? 'cookbook-task-running' : 'cookbook-task-error'}">${esc(task.status)}</span>
+      </div><div class="cookbook-task-sub">${esc(_launcherModel.base_url)} · ${esc(description)}</div>`;
+      const target = document.getElementById('server-body-local');
+      if (target) target.appendChild(el);
+      else group.appendChild(el);
+      continue;
+    }
 
     const el = document.createElement('div');
     el.className = 'cookbook-task' + (task._unreachable && task.status === 'running' ? ' cookbook-task-unreachable' : '');
@@ -3876,6 +3923,34 @@ function _fetchWithTimeout(input, init = {}, timeoutMs = 15000) {
     .finally(() => clearTimeout(timer));
 }
 
+async function _refreshLauncherModel() {
+  try {
+    const res = await _fetchWithTimeout('/api/cookbook/launcher-model', { credentials: 'same-origin' });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    const next = data.model || null;
+    const changed = JSON.stringify(next) !== JSON.stringify(_launcherModel);
+    _launcherModel = next;
+    if (_launcherModel && !_launcherModelTimer) {
+      _launcherModelTimer = setInterval(() => {
+        if (_isCookbookVisible() && document.visibilityState === 'visible' && !_foregroundChatBusy()) {
+          _refreshLauncherModel();
+        }
+      }, BG_MONITOR_INTERVAL_MS);
+    } else if (!_launcherModel && _launcherModelTimer) {
+      clearInterval(_launcherModelTimer);
+      _launcherModelTimer = null;
+    }
+    if (changed && _isCookbookVisible()) _renderRunningTab();
+  } catch (error) {
+    console.warn('[cookbook] launcher model status unavailable', error);
+    if (_launcherModel && _launcherModel.status !== 'unknown') {
+      _launcherModel = { ..._launcherModel, status: 'unknown' };
+      if (_isCookbookVisible()) _renderRunningTab();
+    }
+  }
+}
+
 // Reachability check for running serve tasks. The tmux pane can stay alive
 // while the model server inside it has crashed (so no "Process exited" line
 // ever appears) — leaving the card showing "running" forever. So we actively
@@ -4218,7 +4293,7 @@ async function _pollBackgroundStatus() {
     const res = await _fetchWithTimeout('/api/cookbook/tasks/status', { credentials: 'same-origin' }, 30000);
     if (!res.ok) return;
     const data = await res.json();
-    const tasks = data.tasks || [];
+    const tasks = (data.tasks || []).filter(t => !t.launcher_managed);
 
     // Reconcile the authoritative tmux/process status back into the persisted
     // client task list. The Running-tab reconnect loop also does this, but it

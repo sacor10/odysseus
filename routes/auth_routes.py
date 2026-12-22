@@ -762,6 +762,11 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
         _require_admin_user(request)
         body = await request.json()
         current = _load_settings()
+        if os.getenv("ODYSSEUS_DESKTOP_LOCAL") == "1" and any(
+            key in body and body[key] != current.get(key)
+            for key in ("default_endpoint_id", "default_model")
+        ):
+            raise HTTPException(409, "Use desktop setup to change the default model.")
         # Per-key validation for numeric settings: coerce to int and clamp to a
         # sane range so a bad value can't disable the agent or let it run away.
         _INT_RANGES = {

@@ -73,3 +73,42 @@ def test_delete_model_rejects_symlink_cache_dir(tmp_path, monkeypatch):
 
     assert exc.value.status_code == 400
     assert (outside / "keep.txt").exists()
+
+
+@pytest.mark.asyncio
+async def test_desktop_does_not_offer_or_download_prohibited_embedding_models(monkeypatch):
+    module = types.ModuleType("fastembed")
+
+    class TextEmbedding:
+        @staticmethod
+        def list_supported_models():
+            return [
+                {"model": "allowed", "sources": {"hf": "org/allowed"}},
+                {"model": "Qwen/model", "sources": {"hf": "org/model"}},
+                {"model": "renamed", "sources": {"hf": "Qwen/model"}},
+            ]
+
+    module.TextEmbedding = TextEmbedding
+    monkeypatch.setitem(sys.modules, "fastembed", module)
+    monkeypatch.setenv("ODYSSEUS_DESKTOP_LOCAL", "1")
+    monkeypatch.delenv("FASTEMBED_MODEL", raising=False)
+    list_models = _route_endpoint("/api/embeddings/models", "GET")
+    download = _route_endpoint("/api/embeddings/models/{model_name:path}/download", "POST")
+
+    assert [item["model"] for item in list_models()] == ["allowed"]
+    assert not list_models()[0]["active"]
+    with pytest.raises(HTTPException) as exc:
+        await download("renamed")
+    assert exc.value.status_code == 400
+
+
+@pytest.mark.parametrize("model", ["", "Qwen/model"])
+def test_desktop_endpoint_requires_supported_model_before_network(monkeypatch, model):
+    import httpx
+
+    monkeypatch.setenv("ODYSSEUS_DESKTOP_LOCAL", "1")
+    monkeypatch.setattr(httpx, "post", lambda *args, **kwargs: pytest.fail("unexpected HTTP request"))
+    set_endpoint = _route_endpoint("/api/embeddings/endpoint", "POST")
+    with pytest.raises(HTTPException) as exc:
+        set_endpoint(url="http://localhost:11434", model=model, api_key="")
+    assert exc.value.status_code == 400

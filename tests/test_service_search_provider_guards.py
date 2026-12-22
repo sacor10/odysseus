@@ -776,11 +776,39 @@ def test_service_ddg_html_fallback_sends_safesearch(monkeypatch):
     monkeypatch.setitem(sys.modules, "ddgs", None)
     monkeypatch.setattr(providers.httpx, "get", fake_get)
 
-    results = providers.duckduckgo_search("odysseus", count=1)
+    results = providers.duckduckgo_search("odysseus", count=1, time_filter="day")
 
     assert seen["params"]["kp"] == "-2"
+    assert seen["params"]["df"] == "d"
     assert seen["timeout"] <= 5
     assert results[0]["url"].startswith("https://notduckduckgo.com/")
+
+
+def test_ddgs_search_ignores_non_absolute_results_and_preserves_filters(monkeypatch):
+    from types import SimpleNamespace
+
+    calls = {}
+
+    class FakeDDGS:
+        def __init__(self, **kwargs):
+            calls["init"] = kwargs
+
+        def text(self, query, **kwargs):
+            calls["search"] = kwargs
+            return [
+                {"href": "/go/redirect", "title": "Bad URL"},
+                {"href": None},
+                {"href": "https://example.org/news", "title": "News", "body": "Evidence"},
+            ]
+
+    monkeypatch.setitem(sys.modules, "ddgs", SimpleNamespace(DDGS=FakeDDGS))
+    monkeypatch.setattr(providers, "_get_search_settings", lambda: {"search_safesearch": "strict"})
+    results = providers.duckduckgo_search("news", count=1, time_filter="day")
+
+    assert [row["url"] for row in results] == ["https://example.org/news"]
+    assert calls["init"]["verify"]
+    assert calls["search"]["timelimit"] == "d"
+    assert calls["search"]["safesearch"] == "on"
 def test_relevance_filter_falls_back_when_heuristic_rejects_every_result():
     rows = [{
         "title": "Bicycle buying guide",

@@ -188,6 +188,7 @@ _TIMEOUT_EXEMPT_PREFIXES = (
     "/api/model/probe",     # SSE; iterates models with up to 8s timeout each
     "/api/model-endpoints", # /probe sub-route also iterates models
     "/api/cookbook/setup",  # remote pacman/apt installs
+    "/api/desktop/setup",   # explicit model preparation may download or load a model
     "/api/upload",          # large files
     "/api/image",           # diffusion proxies (inpaint/harmonize/upscale/etc.) — own 120s httpx timeout
     "/api/memory/audit",    # retains own 120s LLM inactivity timeout
@@ -260,6 +261,9 @@ auth_manager = AuthManager()
 app.state.auth_manager = auth_manager
 AUTH_ENABLED = not auth_disabled()
 LOCALHOST_BYPASS = os.getenv("LOCALHOST_BYPASS", "false").lower() == "true"
+if not AUTH_ENABLED and os.getenv("ODYSSEUS_DESKTOP_LOCAL") == "1":
+    from core.middleware import DesktopLocalBoundaryMiddleware
+    app.add_middleware(DesktopLocalBoundaryMiddleware)
 if LOCALHOST_BYPASS:
     logger.warning("LOCALHOST_BYPASS is enabled, loopback requests bypass authentication. Do not expose this instance to a network.")
 
@@ -786,6 +790,9 @@ app.include_router(setup_embedding_routes())
 from routes.model_routes import setup_model_routes
 app.include_router(setup_model_routes(model_discovery))
 
+from routes.desktop_setup_routes import router as desktop_setup_router
+app.include_router(desktop_setup_router)
+
 # GitHub Copilot device-flow login
 from routes.copilot_routes import setup_copilot_routes
 app.include_router(setup_copilot_routes())
@@ -934,6 +941,10 @@ app.include_router(setup_companion_routes())
 
 @app.get("/")
 async def serve_index(request: Request):
+    if not AUTH_ENABLED and getattr(request.app.state, "desktop_start_model", None):
+        from src.desktop_setup import load_desktop_setup
+        if load_desktop_setup() is None:
+            return RedirectResponse(url="/desktop-setup", status_code=302)
     static_path = abs_join(BASE_DIR, "static/index.html")
     if os.path.exists(static_path):
         return serve_html_with_nonce(request, static_path)
@@ -943,6 +954,13 @@ async def serve_index(request: Request):
     # "not found". This keeps the app-shell route consistent with the other
     # bundled-template routes instead of mislabelling the fault as a 404.
     return serve_html_with_nonce(request, abs_join(BASE_DIR, "index.html"))
+
+
+@app.get("/desktop-setup")
+async def serve_desktop_setup(request: Request):
+    if AUTH_ENABLED or not getattr(request.app.state, "desktop_start_model", None):
+        raise HTTPException(404, "Not found")
+    return serve_html_with_nonce(request, abs_join(BASE_DIR, "static/desktop-setup.html"))
 
 @app.get("/notes")
 async def serve_notes(request: Request):

@@ -1308,6 +1308,31 @@ def test_list_model_endpoints_returns_key_fingerprint(monkeypatch):
     assert result[1]["api_key_fingerprint"] == ""
 
 
+@pytest.mark.parametrize(("enabled", "expected"), [(True, "unverified"), (False, "offline")])
+def test_desktop_cached_local_models_are_not_reported_online(monkeypatch, enabled, expected):
+    ep = _make_endpoint(base_url="http://127.0.0.1:8000/v1", cached_models=json.dumps(["m1"]), is_enabled=enabled)
+    monkeypatch.setenv("ODYSSEUS_DESKTOP_LOCAL", "1")
+    monkeypatch.setattr(model_routes, "SessionLocal", lambda: _PinnedFakeDb([ep]))
+    monkeypatch.setattr(model_routes, "require_admin", lambda request: None)
+    result = _get_route("/api/model-endpoints", "GET")(_PinnedFakeRequest())
+    assert result[0]["models"] == ["m1"]
+    assert result[0]["status"] == expected
+    assert result[0]["online"] is False
+
+
+def test_desktop_connection_test_hides_disallowed_model_families(monkeypatch):
+    monkeypatch.setenv("ODYSSEUS_DESKTOP_LOCAL", "1")
+    monkeypatch.setattr(model_routes, "require_admin", lambda request: None)
+    monkeypatch.setattr(model_routes, "_probe_endpoint", lambda *args, **kwargs: ["safe", "Qwen/test", "QwQ-32B"])
+    monkeypatch.setattr(model_routes, "check_outbound_url", lambda *args, **kwargs: (True, ""))
+    monkeypatch.setattr(endpoint_resolver, "resolve_url", lambda url: url)
+    result = _get_route("/api/model-endpoints/test", "POST")(
+        _PinnedFakeRequest(), base_url="http://127.0.0.1:8000/v1", api_key="",
+        endpoint_kind="local", model_refresh_timeout="",
+    )
+    assert result["models"] == ["safe"]
+
+
 def test_list_api_endpoint_defaults_inventory_to_visible_when_none_pinned(monkeypatch):
     ep = _make_endpoint(
         base_url="https://api.example.test/v1",

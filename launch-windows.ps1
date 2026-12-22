@@ -2,8 +2,7 @@
 <#
   Odysseus - native Windows launcher (no Docker).
 
-  One command to: create a virtualenv, install dependencies, run first-time
-  setup (prints an admin password on first run), and start the server.
+  Create a virtualenv, install dependencies, and start the desktop setup flow.
   Safe to re-run - it skips whatever already exists.
 
   Usage:
@@ -28,6 +27,23 @@ function Fail($msg) {
     Write-Host ""
     Read-Host "Press Enter to exit"
     exit 1
+}
+
+function Install-WithWinget($packageId, $version, $description) {
+    $winget = Get-Command winget.exe -ErrorAction SilentlyContinue
+    if (-not $winget) {
+        Write-Host "Windows Package Manager is unavailable. Install $description manually from its official website."
+        return $false
+    }
+    Write-Host ""
+    Write-Host "Optional installation: $description using Windows Package Manager ($packageId, version $version)."
+    & $winget.Source show --id $packageId --exact --version $version | Out-Host
+    if ($LASTEXITCODE -ne 0) { Write-Host "Package details could not be retrieved."; return $false }
+    $approval = Read-Host "Approve the displayed package and its license terms? [y/N]"
+    if ($approval -notmatch '^(y|yes)$') { return $false }
+    & $winget.Source install --id $packageId --exact --version $version --scope user --accept-package-agreements --accept-source-agreements | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw "Windows Package Manager failed to install $description." }
+    return $true
 }
 
 function Test-WindowsBashStub($path) {
@@ -62,7 +78,25 @@ function Find-GitBash {
     return $null
 }
 
-# 1. Locate a Python interpreter (3.11+ required)
+# 1. Check that the Windows dependency lock matches the source requirements.
+$lockPath = Join-Path $PSScriptRoot "requirements-windows-lock.txt"
+if (-not (Test-Path -LiteralPath $lockPath -PathType Leaf)) {
+    Fail "The Windows dependency lock is missing. Restore requirements-windows-lock.txt before continuing."
+}
+$lockHeader = Get-Content -LiteralPath $lockPath -TotalCount 1
+$requirementsText = [IO.File]::ReadAllText((Join-Path $PSScriptRoot "requirements.txt")) -replace "`r`n", "`n"
+$sha = [Security.Cryptography.SHA256]::Create()
+try {
+    $requirementsHash = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($requirementsText))).Replace("-", "")
+}
+finally {
+    $sha.Dispose()
+}
+if ($lockHeader -ne "# requirements.txt SHA256 (LF): $requirementsHash") {
+    Fail "requirements.txt changed without a matching Windows dependency lock. Regenerate and validate the lock before continuing."
+}
+
+# 2. Locate a 64-bit Python 3.12 interpreter for the Windows wheel lock.
 Write-Step "Checking for Python"
 function Get-PythonVersionText($launcher, $launcherArgs) {
     try {
@@ -78,7 +112,7 @@ $pyVersion = $null
 
 $pyLauncher = Get-Command py -ErrorAction SilentlyContinue
 if ($pyLauncher) {
-    foreach ($v in @("-3.13", "-3.12", "-3.11")) {
+    foreach ($v in @("-3.12")) {
         $ver = Get-PythonVersionText $pyLauncher.Source @($v)
         if ($ver) {
             $pyExe = $pyLauncher.Source
@@ -97,7 +131,7 @@ if (-not $pyExe) {
             $versionParts = $ver.Split('.')
             $major = [int]$versionParts[0]
             $minor = [int]$versionParts[1]
-            if ($major -gt 3 -or ($major -eq 3 -and $minor -ge 11)) {
+            if ($major -eq 3 -and $minor -eq 12) {
                 $pyExe = $pythonCmd.Source
                 $pyVersion = $ver
             }
@@ -109,17 +143,26 @@ if ($pyExe -like "*WindowsApps*python.exe") {
     $pyCmd = Get-Command py -ErrorAction SilentlyContinue
     if ($pyCmd) {
         $pyExe = $pyCmd.Source
-        $pyArgs = @("-3.11")
+        $pyArgs = @("-3.12")
     }
 }
 
 if (-not $pyExe) {
-    Fail "Couldn't find Python 3.11+ for Windows setup. Install Python 3.11+ (or open the Python launcher with 'py -3.11') from https://www.python.org/downloads/, then re-run this script."
+    if (Install-WithWinget "Python.Python.3.12" "3.12.10" "Python 3.12.10") {
+        $candidate = Join-Path $env:LOCALAPPDATA "Programs\Python\Python312\python.exe"
+        $ver = Get-PythonVersionText $candidate @()
+        if ($ver) { $pyExe = $candidate; $pyVersion = $ver }
+    }
+    if (-not $pyExe) {
+        Fail "64-bit Python 3.12 is required for the Windows dependency lock. Install it from https://www.python.org/downloads/ and re-run this script."
+    }
 }
+& $pyExe @pyArgs -c "import struct, sys; sys.exit(0 if sys.version_info[:2] == (3, 12) and struct.calcsize('P') == 8 else 1)"
+if ($LASTEXITCODE -ne 0) { Fail "The Windows dependency lock requires 64-bit Python 3.12." }
 $pythonLabel = ("Using Python {0}: {1} {2}" -f $pyVersion, $pyExe, ($pyArgs -join ' ')).TrimEnd()
 Write-Host $pythonLabel
 
-# 2. Create the virtualenv if missing
+# 3. Create the virtualenv if missing
 $venvPy = Join-Path $PSScriptRoot "venv\Scripts\python.exe"
 if (-not (Test-Path $venvPy)) {
     Write-Step "Creating virtual environment (venv)"
@@ -128,20 +171,42 @@ if (-not (Test-Path $venvPy)) {
 } else {
     Write-Host "venv already exists - skipping creation."
 }
+& $venvPy -c "import struct, sys; sys.exit(0 if sys.version_info[:2] == (3, 12) and struct.calcsize('P') == 8 else 1)"
+if ($LASTEXITCODE -ne 0) { Fail "The existing venv is not 64-bit Python 3.12. Preserve or move it and create a compatible venv before retrying." }
 
-# 3. Install / update dependencies
-Write-Step "Installing dependencies (first run can take a few minutes)"
-& $venvPy -m pip install --quiet --require-hashes --only-binary=:all: --no-deps -r requirements-bootstrap.txt
-if ($LASTEXITCODE -ne 0) { Fail "TLS dependency bootstrap failed." }
-& $venvPy -m pip install -r requirements.txt
-if ($LASTEXITCODE -ne 0) { Fail "Dependency install failed. Scroll up for the pip error." }
+# 4. Install or update dependencies only after approval.
+$dependencyMarker = Join-Path $PSScriptRoot "venv\.odysseus-requirements.sha256"
+$dependencyHash = ((Get-FileHash -Algorithm SHA256 -LiteralPath "requirements-bootstrap.txt").Hash +
+                   (Get-FileHash -Algorithm SHA256 -LiteralPath $lockPath).Hash)
+if (-not (Test-Path -LiteralPath $dependencyMarker) -or
+    (Get-Content -LiteralPath $dependencyMarker -Raw).Trim() -ne $dependencyHash) {
+    Write-Step "Python dependencies"
+    Write-Host "Setup needs approximately 160 MiB of pinned Python wheels from PyPI, plus bootstrap packages."
+    Write-Host "These packages have separate licenses; review their PyPI pages and THIRD_PARTY_PROVENANCE.json."
+    $approval = Read-Host "Approve the dependency installation? [y/N]"
+    if ($approval -notmatch '^(y|yes)$') { Fail "Python dependency installation was not approved." }
+    & $venvPy -m pip install --quiet --require-hashes --only-binary=:all: --no-deps -r requirements-bootstrap.txt
+    if ($LASTEXITCODE -ne 0) { Fail "TLS dependency bootstrap failed." }
+    & $venvPy -m pip install --require-hashes --only-binary=:all: --no-deps -r $lockPath
+    if ($LASTEXITCODE -ne 0) { Fail "Dependency install failed. Scroll up for the pip error." }
+    & $venvPy -m pip check
+    if ($LASTEXITCODE -ne 0) { Fail "The installed dependencies are inconsistent. Resolve the pip check errors before retrying." }
+    Set-Content -LiteralPath $dependencyMarker -Value $dependencyHash -Encoding ASCII
+}
 
-# 4. First-time setup (creates data dirs, DB, .env, admin user)
-Write-Step "Running first-time setup"
-& $venvPy setup.py
-if ($LASTEXITCODE -ne 0) { Fail "setup.py failed." }
+# 5. The desktop launcher creates its database and opens first-run setup.
+# Explicitly authenticated or non-loopback deployments retain normal auth.
 
-# 5. Friendly note about Git Bash (full Cookbook / agent-shell parity)
+# 6. Optional components for integrations and shell tools.
+if (-not (Get-Command node.exe -ErrorAction SilentlyContinue)) {
+    if (Install-WithWinget "OpenJS.NodeJS.LTS" "22.16.0" "Node.js LTS 22.16.0 (optional integrations)") {
+        $nodeDir = Join-Path $env:ProgramFiles "nodejs"
+        if (Test-Path (Join-Path $nodeDir "node.exe")) { $env:Path = $nodeDir + ";" + $env:Path }
+    } else {
+        Write-Host "Node.js was not installed. Some optional integrations will be unavailable."
+    }
+}
+
 if (-not (Find-GitBash)) {
     Write-Host ""
     Write-Host "NOTE: Git Bash (bash.exe) was not found on PATH." -ForegroundColor Yellow
@@ -150,7 +215,7 @@ if (-not (Find-GitBash)) {
     Write-Host "      https://git-scm.com/download/win" -ForegroundColor Yellow
 }
 
-# 6. Point CUDA_PATH at a real CUDA toolkit so GPU llama-cpp-python can import.
+# 7. Point CUDA_PATH at a real CUDA toolkit so GPU llama-cpp-python can import.
 $cudaBase = "C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA"
 if (Test-Path $cudaBase) {
     $cudaBest = Get-ChildItem $cudaBase -Directory -ErrorAction SilentlyContinue |
@@ -163,12 +228,14 @@ if (Test-Path $cudaBase) {
     }
 }
 
-# 7. Start the server (use `python -m uvicorn` - bare `uvicorn` may not be on PATH)
+# 8. Start the server (use `python -m uvicorn` - bare `uvicorn` may not be on PATH)
 # -Port only reaches uvicorn as a flag. Everything that builds a URL for this
 # instance - internal_api_base(), companion pairing, the MCP OAuth callback -
 # reads APP_PORT, so set it too or they all assume 7000.
 $env:APP_PORT = $Port
+$env:APP_BIND = $BindHost
+$env:ODYSSEUS_SOURCE_DESKTOP = "1"
 Write-Step ("Starting Odysseus at http://{0}:{1}" -f $BindHost, $Port)
 Write-Host "Press Ctrl+C to stop."
 Write-Host ""
-& $venvPy -m uvicorn app:app --host $BindHost --port $Port
+& $venvPy launcher.py

@@ -50,12 +50,24 @@ class STTService:
         if provider == "local":
             return self._get_whisper() is not None
         if provider.startswith("endpoint:"):
+            from src.desktop_setup import desktop_explicit_model_selected
+
+            if not desktop_explicit_model_selected("ODYSSEUS_STT_MODEL", settings["stt_model"]):
+                logger.warning("Select a supported speech model explicitly before using the endpoint.")
+                return False
             return True  # assume reachable
         return False
 
     # ── Local Whisper ──
 
     def _get_whisper(self):
+        settings = self._load_settings()
+        model_size = settings.get("stt_model", "base")
+        from src.desktop_setup import desktop_explicit_model_selected
+
+        if not desktop_explicit_model_selected("ODYSSEUS_STT_MODEL", model_size):
+            logger.warning("Select a supported speech model explicitly before using local transcription.")
+            return None
         if self._whisper_model is None:
             try:
                 from faster_whisper import WhisperModel
@@ -63,8 +75,6 @@ class STTService:
                 logger.warning("faster-whisper not installed. Install with: pip install faster-whisper")
                 return None
             try:
-                settings = self._load_settings()
-                model_size = settings.get("stt_model", "base")
                 # faster-whisper runs on CTranslate2, not torch. torch is only
                 # used (optionally) to detect a CUDA device for acceleration —
                 # if it's missing or unusable we just run on CPU. Keeping this
@@ -167,6 +177,11 @@ class STTService:
         if provider == "local":
             return self._transcribe_local(audio_bytes, language)
         elif provider.startswith("endpoint:"):
+            from src.desktop_setup import desktop_explicit_model_selected
+
+            if not desktop_explicit_model_selected("ODYSSEUS_STT_MODEL", model):
+                logger.warning("Select a supported speech model explicitly before using the endpoint.")
+                return None
             endpoint_id = provider.split(":", 1)[1]
             return self._transcribe_api(audio_bytes, endpoint_id, model, language)
         else:

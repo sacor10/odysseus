@@ -62,6 +62,7 @@ $dataArgs = @(
     "--add-data", "$PSScriptRoot\licenses;licenses",
     "--add-data", "$PSScriptRoot\THIRD_PARTY_PROVENANCE.json;.",
     "--add-data", "$PSScriptRoot\ACKNOWLEDGMENTS.md;.",
+    "--add-data", "$PSScriptRoot\LICENSE;.",
     "--add-data", "$PSScriptRoot\static;static",
     "--add-data", "$PSScriptRoot\scripts;scripts",
     "--add-data", "$PSScriptRoot\mcp_servers;mcp_servers",
@@ -70,12 +71,29 @@ $dataArgs = @(
     "--add-data", "$PSScriptRoot\.env.example;.env.example"
 )
 
-& $pyExe -m PyInstaller --noconfirm --clean --onefile --distpath $distPath --workpath $workPath --specpath $workPath --noconsole --icon="$PSScriptRoot\static\icon.ico" --name Odysseus --collect-all caldav --hidden-import pystray --collect-all pystray @dataArgs launcher.py
-if ($LASTEXITCODE -ne 0) { Fail "PyInstaller build failed." }
+$analysisDir = Join-Path ([System.IO.Path]::GetTempPath()) ("odysseus-build-" + [guid]::NewGuid().ToString("N"))
+$savedDataDir = [Environment]::GetEnvironmentVariable("ODYSSEUS_DATA_DIR", "Process")
+$savedDatabaseUrl = [Environment]::GetEnvironmentVariable("DATABASE_URL", "Process")
+$savedPyInstallerDir = [Environment]::GetEnvironmentVariable("PYINSTALLER_CONFIG_DIR", "Process")
+New-Item -ItemType Directory -Path $analysisDir | Out-Null
+try {
+    $env:ODYSSEUS_DATA_DIR = Join-Path $analysisDir "data"
+    [Environment]::SetEnvironmentVariable("DATABASE_URL", $null, "Process")
+    $env:PYINSTALLER_CONFIG_DIR = Join-Path $analysisDir "pyinstaller"
+    & $pyExe -m PyInstaller --noconfirm --clean --onefile --distpath $distPath --workpath $workPath --specpath $workPath --noconsole --icon="$PSScriptRoot\static\icon.ico" --name Odysseus --collect-all caldav --collect-all ddgs --collect-all huggingface_hub --collect-submodules mcp.server --hidden-import pystray --collect-all pystray @dataArgs launcher.py
+    $buildExitCode = $LASTEXITCODE
+}
+finally {
+    [Environment]::SetEnvironmentVariable("ODYSSEUS_DATA_DIR", $savedDataDir, "Process")
+    [Environment]::SetEnvironmentVariable("DATABASE_URL", $savedDatabaseUrl, "Process")
+    [Environment]::SetEnvironmentVariable("PYINSTALLER_CONFIG_DIR", $savedPyInstallerDir, "Process")
+    Remove-Item -LiteralPath $analysisDir -Recurse -Force -ErrorAction Stop
+}
+if ($buildExitCode -ne 0) { Fail "PyInstaller build failed." }
 Copy-Item -LiteralPath "README-WINDOWS-LOCAL-MISTRAL.md" -Destination (Join-Path $distPath "README-WINDOWS-LOCAL-MISTRAL.md") -Force
 
 Write-Host ""
 Write-Host "Build complete." -ForegroundColor Green
 Write-Host "Single-file application: $distPath\Odysseus.exe" -ForegroundColor Green
 Write-Host "Dependency guide: $distPath\README-WINDOWS-LOCAL-MISTRAL.md" -ForegroundColor Green
-Write-Host "Model weights and llama.cpp runtime remain separate prerequisites." -ForegroundColor Green
+Write-Host "The first-run wizard can install a runtime and helps you choose a model." -ForegroundColor Green

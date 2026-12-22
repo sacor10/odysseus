@@ -1048,12 +1048,14 @@ async function loadEndpoints() {
       // un-hide them. Gate on the total instead.
       const isChatgptAccount = isChatgptSubscriptionEndpoint(ep);
       const isFeatherless = isFeatherlessEndpoint(ep);
-      const hasModels = ep.online && (totalCount > 0 || isFeatherless);
+      const hasModels = (ep.online || ep.status === 'unverified') && (totalCount > 0 || isFeatherless);
       const countText = (isChatgptAccount || isFeatherless)
         ? `${visibleCount} models enabled`
         : `${visibleCount}/${totalCount} models enabled`;
       const statusBadge = ep.status === 'empty'
         ? '<span class="admin-badge">no models</span>'
+        : ep.status === 'unverified'
+          ? '<span class="admin-badge">not verified</span>'
         : ep.online
           ? `<span class="admin-badge" data-adm-ep-models-count="${ep.id}">${countText}</span>`
           : '<span class="admin-badge admin-badge-off">offline</span>';

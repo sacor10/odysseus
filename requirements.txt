@@ -16,6 +16,8 @@ Pillow>=13.0.0
 faster-whisper
 pdfplumber
 beautifulsoup4
+# No-key web search for native installs without a SearXNG service.
+ddgs>=9.16.1,<10
 charset-normalizer
 numpy
 # Vector store + local embeddings for RAG, semantic memory, and tool
@@ -27,6 +29,7 @@ chromadb-client
 # gRPC vendors independent roots; 1.84.1 removes the incident trust anchors.
 grpcio>=1.84.1
 fastembed>=0.9.1
+huggingface_hub>=2.8,<3
 youtube-transcript-api
 yt-dlp
 # Markdown rendering for research reports (src/visual_report.py).

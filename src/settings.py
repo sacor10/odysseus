@@ -65,8 +65,7 @@ DEFAULT_SETTINGS = {
     "stt_language": "",
     "search_provider": "searxng",
     # Default fallback chain — when the primary provider fails or
-    # rate-limits, we try DuckDuckGo next. Free, no API key required, so
-    # safe to ship on by default for every user.
+    # rate-limits, DDGS tries public search engines without an API key.
     "search_fallback_chain": ["duckduckgo"],
     "search_url": "",
     "search_result_count": 5,
@@ -80,7 +79,7 @@ DEFAULT_SETTINGS = {
     # param in src/search/providers.py:_safesearch_for):
     #     SearXNG       safesearch=0/1/2 (JSON API, HTML scrape, news fallback)
     #     Brave Search  safesearch=off/moderate/strict
-    #     DuckDuckGo    safesearch=off/moderate/on (library + HTML kp param)
+    #     DDGS          safesearch=off/moderate/on (HTML fallback uses kp)
     #     Google PSE    safe=active (omitted for "off"; PSE has no middle tier)
     #     Serper.dev    safe=active (omitted for "off"; proxies Google's `safe`)
     # Providers NOT touched: Tavily (no SafeSearch knob; filters at index time)

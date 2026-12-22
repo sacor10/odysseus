@@ -1,6 +1,7 @@
 import httpx
 import pytest
 
+from src import embeddings
 from src.embeddings import EmbeddingClient
 
 
@@ -93,3 +94,32 @@ def test_embedding_retry_path_preserves_api_key_header():
 
     assert vecs.tolist() == [[1.0, 0.0]]
     assert seen_headers == [{"Authorization": "Bearer secret-key"}]
+
+
+@pytest.mark.parametrize("url,model", [("", ""), ("http://localhost:11434", ""), ("http://localhost:11434", "Qwen/test")])
+def test_desktop_does_not_probe_implicit_or_prohibited_embedding_model(monkeypatch, url, model):
+    monkeypatch.setenv("ODYSSEUS_DESKTOP_LOCAL", "1")
+    monkeypatch.setenv("EMBEDDING_URL", url)
+    monkeypatch.setenv("EMBEDDING_MODEL", model)
+    monkeypatch.delenv("FASTEMBED_MODEL", raising=False)
+    monkeypatch.setattr(embeddings, "_load_persisted_endpoint", lambda: {})
+    monkeypatch.setattr(embeddings, "_http_embed_down", False)
+    monkeypatch.setattr(embeddings, "EmbeddingClient", lambda: pytest.fail("unexpected HTTP probe"))
+
+    assert embeddings.get_embedding_client() is None
+
+
+def test_desktop_probes_explicit_supported_embedding_endpoint(monkeypatch):
+    monkeypatch.setenv("ODYSSEUS_DESKTOP_LOCAL", "1")
+    monkeypatch.setenv("EMBEDDING_URL", "http://localhost:11434")
+    monkeypatch.setenv("EMBEDDING_MODEL", "chosen-embedding")
+    monkeypatch.setattr(embeddings, "_load_persisted_endpoint", lambda: {})
+    monkeypatch.setattr(embeddings, "_http_embed_down", False)
+    client = type("Client", (), {
+        "url": "http://localhost:11434",
+        "model": "chosen-embedding",
+        "get_sentence_embedding_dimension": lambda self: 384,
+    })()
+    monkeypatch.setattr(embeddings, "EmbeddingClient", lambda: client)
+
+    assert embeddings.get_embedding_client() is client

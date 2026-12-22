@@ -541,6 +541,14 @@ def test_required_artifact_mutation_trusts_exact_files_but_not_empty_directory_s
     )
 
 
+def test_required_artifact_target_matches_windows_paths_in_json_arguments():
+    path = r'C:\work\output.html'
+    assert execution_targets_required_artifact('write_file', {'path': path}, (path,))
+    assert execution_targets_required_artifact('write_file', json.dumps({'path': path}), (path,))
+    assert not execution_targets_required_artifact('write_file', {'path': path}, (r'C:\other\output.html',))
+    assert not execution_targets_required_artifact('write_file', {'path': path}, ('',))
+
+
 @pytest.mark.asyncio
 async def test_empty_required_directory_keeps_native_turn_running(monkeypatch, tmp_path):
     import src.clean_agent_preview as module
@@ -1840,6 +1848,14 @@ def test_canonical_result_renderers_honor_explicit_user_count_limits():
     assert '\n- D' not in rendered_calendar
 
 
+def test_friendly_email_date_uses_portable_time_format():
+    from src.agent_loop import _friendly_email_date
+
+    assert _friendly_email_date('2026-09-01T00:05:00') == 'Sep 1, 12:05 AM'
+    assert _friendly_email_date('2026-09-01T13:05:00') == 'Sep 1, 1:05 PM'
+    assert _friendly_email_date('invalid') == 'invalid'
+
+
 def test_calendar_terminal_response_recovers_truncated_json_envelope():
     raw = (
         '{"response": "Found 3 event(s):\\n'
@@ -2217,12 +2233,18 @@ async def test_stream_bounds_research_to_two_searches_fetch_then_synthesis(monke
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('desktop', [False, True])
 @pytest.mark.parametrize('embedded_article', [False, True])
 @pytest.mark.parametrize('empty_second_search', [False, True])
 @pytest.mark.parametrize('sources_requested', [False, True])
-async def test_stream_research_prerequisite_precedes_broad_web_answer(monkeypatch, embedded_article, empty_second_search, sources_requested):
+async def test_stream_research_prerequisite_precedes_broad_web_answer(monkeypatch, desktop, embedded_article, empty_second_search, sources_requested):
     """Broad current research expands, retrieves evidence, then synthesizes."""
     import src.clean_agent_preview as module
+
+    if desktop:
+        monkeypatch.setenv('ODYSSEUS_DESKTOP_LOCAL', '1')
+    else:
+        monkeypatch.delenv('ODYSSEUS_DESKTOP_LOCAL', raising=False)
 
     packets = [
         {'choices': [{'delta': {'tool_calls': [{
@@ -2345,7 +2367,7 @@ async def test_stream_research_prerequisite_precedes_broad_web_answer(monkeypatc
     replacement = next(event for event in events if event.get('type') == 'final_response')
     assert replacement['replacement_scope'] == 'turn'
     assert replacement['render_owner'] == 'streamed'
-    assert any(event.get('delta') for event in events)
+    assert bool(any(event.get('delta') for event in events)) is not desktop
 
 
 def test_task_renderer_honors_few_and_filters_confirmed_morning_schedule():
@@ -4530,6 +4552,41 @@ async def test_stream_emits_incremental_text_and_persistable_history(monkeypatch
     metrics = next(e['data'] for e in events if e.get('type') == 'metrics')
     assert metrics['clean_v3_turn'] == [{'role': 'assistant', 'content': 'Hello there'}]
     assert raw[-1] == 'data: [DONE]\n\n'
+
+
+@pytest.mark.asyncio
+async def test_desktop_current_news_does_not_stream_invented_answer_without_evidence(monkeypatch):
+    import src.clean_agent_preview as module
+
+    class Response:
+        async def __aenter__(self): return self
+        async def __aexit__(self, *args): pass
+        def raise_for_status(self): pass
+        async def aiter_lines(self):
+            yield 'data: ' + json.dumps({'choices': [{'delta': {'content': 'Invented headline today.'}}]})
+            yield 'data: [DONE]'
+
+    class Client:
+        def __init__(self, **kwargs): pass
+        async def __aenter__(self): return self
+        async def __aexit__(self, *args): pass
+        def stream(self, *args, **kwargs): return Response()
+
+    monkeypatch.setenv('ODYSSEUS_DESKTOP_LOCAL', '1')
+    monkeypatch.setattr(module.httpx, 'AsyncClient', Client)
+    contract = resolve_full_inventory_contract(schemas=[], policy=ToolPolicy())
+    raw = [chunk async for chunk in stream_preview(
+        endpoint_url='http://test', model='test',
+        messages=[{'role': 'user', 'content': 'What is happening today? Search for recent news and include source links.'}],
+        headers={}, turn_contract=contract, session_id='test', owner='test',
+        disabled_tools=set(), tool_policy=ToolPolicy(),
+    )]
+    events = [json.loads(chunk[6:]) for chunk in raw if '[DONE]' not in chunk]
+    assert 'Invented headline' not in ''.join(raw)
+    answer = next(event['content'] for event in events if event.get('type') == 'final_response')
+    assert 'cannot verify' in answer
+    metrics = next(event['data'] for event in events if event.get('type') == 'metrics')
+    assert metrics['clean_v3_turn'][-1]['content'] == answer
 
 
 @pytest.mark.asyncio

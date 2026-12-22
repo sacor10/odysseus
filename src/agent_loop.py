@@ -5310,7 +5310,7 @@ def _calendar_list_summary_from_tool_output(
             return raw_when
 
         def time_label(dt: datetime) -> str:
-            return dt.strftime("%-I:%M %p")
+            return dt.strftime("%I:%M %p").lstrip("0")
 
         start_date = f"{start.strftime('%b')} {start.day}"
         if start.date() == end.date():
@@ -6340,13 +6340,12 @@ def _friendly_email_date(value: str) -> str:
         return ""
     try:
         parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
-        return parsed.strftime("%b %-d, %-I:%M %p")
-    except Exception:
+    except ValueError:
         try:
             parsed = datetime.fromisoformat(text[:19])
-            return parsed.strftime("%b %-d, %-I:%M %p")
-        except Exception:
+        except ValueError:
             return text
+    return f"{parsed.strftime('%b')} {parsed.day}, {parsed.strftime('%I:%M %p').lstrip('0')}"
 
 
 def _strip_terminal_delimited_value(
@@ -7929,7 +7928,7 @@ Search the web for a SINGLE quick fact/lookup mid-task. For recently published n
 Choose the `query` yourself from the user's full request and recent conversation context. If the latest user message is only "can you search", "look it up", or similar, search for the prior topic, not the literal follow-up phrase.
 If this `web_search` tool section is visible, search is available. Do NOT tell the user web/search tools are unavailable.
 For products, hardware, software, launches, and releases, distinguish announcement date from release/ship/availability date. Do not call an announced future product "current" or "available" unless the evidence says it is shipping/available now.
-Use this instead of `bash`, `curl`, `python`, `requests`, scraping code, or browser navigation to Google/DuckDuckGo/Bing for web lookup/search/latest/current requests. This is Odysseus' private search path and uses the configured backend, normally SearXNG.""",
+Use this instead of `bash`, `curl`, `python`, `requests`, scraping code, or browser navigation to Google/DuckDuckGo/Bing for web lookup/search/latest/current requests. This uses the configured search backend; queries may reach public search providers.""",
 
     "web_fetch": """\
 ```web_fetch
@@ -34048,6 +34047,8 @@ async def stream_agent_loop(
 
             # Emit tool_output (include ui_event data if present)
             tool_output_data = {"type": "tool_output", "tool": block.tool_type, "command": cmd_display, "output": output_text, "exit_code": result.get("exit_code"), "execution_attempted": _execution_attempted, "blocked": bool(result.get("blocked", False))}
+            if block.tool_type == "web_search" and result.get("evidence_status") in {"empty", "available"}:
+                tool_output_data["evidence_status"] = result["evidence_status"]
             if _runtime_action is not None:
                 _runtime_action.normalize(block, 'agent_loop compatibility adapters')
                 _runtime_action.finish(result)

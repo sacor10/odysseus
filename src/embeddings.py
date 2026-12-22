@@ -133,6 +133,15 @@ class FastEmbedClient:
     """Local embedding client using fastembed (ONNX). No external service needed."""
 
     def __init__(self, model: Optional[str] = None):
+        selected = None
+        if os.getenv("ODYSSEUS_DESKTOP_LOCAL") == "1":
+            from src.desktop_setup import is_desktop_model_allowed, is_desktop_model_entry_allowed
+
+            selected = os.getenv("FASTEMBED_MODEL", "").strip()
+            if not selected or (model is not None and model != selected):
+                raise RuntimeError("No local embedding model was explicitly selected.")
+            if not is_desktop_model_allowed(selected):
+                raise RuntimeError("The selected embedding model is not supported.")
         try:
             from fastembed import TextEmbedding
         except ImportError as e:
@@ -142,7 +151,14 @@ class FastEmbedClient:
                 "embeddings server."
             ) from e
 
-        self.model = model or os.getenv("FASTEMBED_MODEL", _DEFAULT_FASTEMBED_MODEL)
+        if selected:
+            entry = next(
+                (item for item in TextEmbedding.list_supported_models() if item["model"] == selected),
+                None,
+            )
+            if not entry or not is_desktop_model_entry_allowed(selected, entry.get("sources") or {}):
+                raise RuntimeError("The selected embedding model is not supported.")
+        self.model = selected or model or os.getenv("FASTEMBED_MODEL", _DEFAULT_FASTEMBED_MODEL)
         # Persistent cache under data/ so the model survives reboots and so
         # the download lands exactly where the admin panel's _is_downloaded()
         # check looks (both default to this same path).
@@ -259,6 +275,19 @@ def get_embedding_client():
 
     # Check for a persisted custom endpoint (saved from admin panel)
     persisted = _load_persisted_endpoint()
+    desktop = os.getenv("ODYSSEUS_DESKTOP_LOCAL") == "1"
+    configured_url = persisted.get("url") or os.getenv("EMBEDDING_URL", "")
+    configured_model = (
+        persisted.get("model", "") if persisted.get("url")
+        else os.getenv("EMBEDDING_MODEL", "")
+    )
+    allow_http = True
+    if desktop:
+        from src.desktop_setup import is_desktop_model_allowed
+
+        allow_http = bool(configured_url and configured_model and is_desktop_model_allowed(configured_model))
+        if configured_url and not allow_http:
+            logger.warning("Embedding endpoint requires an explicitly selected supported model.")
     if persisted.get("url"):
         url = persisted["url"]
         model = persisted.get("model", "")
@@ -272,7 +301,7 @@ def get_embedding_client():
             os.environ["EMBEDDING_API_KEY"] = decrypt(api_key)
     # Try the HTTP embedding API — unless we already found it down this process
     # (avoids paying the connect timeout again on every RAG/memory/tool probe).
-    if not _http_embed_down:
+    if allow_http and not _http_embed_down:
         try:
             client = EmbeddingClient()
             client.get_sentence_embedding_dimension()  # health check
@@ -280,7 +309,7 @@ def get_embedding_client():
             return client
         except Exception as e:
             _http_embed_down = True
-            logger.warning(f"HTTP embedding API unavailable ({e}); using local FastEmbed for the rest of this process")
+            logger.warning(f"HTTP embedding API unavailable ({e})")
 
     # Fall back to local fastembed
     try:

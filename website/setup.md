@@ -10,14 +10,15 @@ This page keeps the detailed install, deployment, troubleshooting, and configura
 
 > **Branch note:** `dev` is the default branch and contains the latest development changes, but it may be unstable. For the more stable curated branch, use [`main`](https://github.com/odysseus-dev/odysseus/tree/main).
 
-Defaults work out of the box: clone, run, then configure models/search/email
-inside **Settings**. Only edit `.env` for deployment-level overrides like
+Clone and run, then configure the model and optional integrations. Only edit `.env` for deployment-level overrides like
 `APP_BIND`, `APP_PORT`, `AUTH_ENABLED`, `DATABASE_URL`, or a pre-seeded admin password.
 
-On first setup, Odysseus creates an admin account (`admin` unless
+For Docker and the manual authenticated setup, Odysseus creates an admin account (`admin` unless
 `ODYSSEUS_ADMIN_USER` is set) and prints a temporary password in the terminal.
 For Docker installs, the same line is in `docker compose logs odysseus`.
 Use that for the first login, then change it in **Settings**.
+Fresh Windows local desktop setup instead offers account-free loopback use and
+requires an explicit model choice.
 
 Contributing? See [CONTRIBUTING.md](https://github.com/odysseus-dev/odysseus/blob/dev/CONTRIBUTING.md) for setup, testing, and pull request guidelines.
 
@@ -375,8 +376,8 @@ do not run on macOS. MLX-only models are not served by Odysseus.
 
 ### Native Windows
 
-**One-command launcher** (creates the venv, installs deps, runs setup, starts the
-server; safe to re-run):
+**Clone launcher** (creates the venv, asks before installing dependencies, and
+opens the desktop model setup; safe to re-run):
 
 ```powershell
 git clone https://github.com/odysseus-dev/odysseus.git
@@ -384,7 +385,11 @@ cd odysseus
 powershell -ExecutionPolicy Bypass -File .\launch-windows.ps1
 ```
 
-Or do it by hand:
+For the development installer, model choices, runtime downloads, uninstall,
+and release limitations, see the [Windows guide](../README-WINDOWS-LOCAL-MISTRAL.md).
+The installer is unsigned and has not yet passed clean-Windows release gates.
+
+For a manually configured authenticated server instead:
 
 ```powershell
 git clone https://github.com/odysseus-dev/odysseus.git
@@ -412,7 +417,9 @@ The manual `uvicorn` command takes the same address as `--host 0.0.0.0`. Bind
 outside loopback only for a trusted LAN/VPN such as Tailscale: keep
 `AUTH_ENABLED=true` and do not expose the port directly to the public internet.
 
-**Requirements:** Python 3.11+. The core app (chat, agent, memory, documents,
+**Requirements:** The Windows bootstrap uses 64-bit Python 3.12 and its
+hash-pinned Windows dependency lock. Other native installation methods support
+Python 3.11+. The core app (chat, agent, memory, documents,
 email, calendar, deep research) runs fully native. For full **Cookbook** background
 model downloads and the agent shell tool, also install
 [Git for Windows](https://git-scm.com/download/win) (provides `bash.exe`).
@@ -420,8 +427,8 @@ Local GPU *serving* of vLLM/SGLang needs Linux/WSL2; for a local model on Window
 [Ollama](https://ollama.com/download) is the easiest path — point Odysseus at
 `http://localhost:11434/v1` in Settings.
 
-Open `http://localhost:7000`, log in with the generated admin password,
-and configure everything else inside **Settings**.
+The clone launcher opens `http://127.0.0.1:7000`; select a model in the
+first-run wizard. Existing authenticated profiles retain their login.
 
 ## Troubleshooting & Advanced Setup
 
@@ -465,7 +472,6 @@ A grab-bag of small gotchas that otherwise turn into long debugging sessions.
 |---------|-----------------|
 | `faster-whisper` | Local speech-to-text (microphone -> text) via the "local" STT provider. |
 | `kokoro`, `soundfile` | Local Kokoro-82M text-to-speech on a CUDA GPU. The pinned Kokoro release supports Odysseus installs on Python 3.11-3.12; these packages are intentionally skipped on Python 3.13+ (including the Python 3.14 container image). |
-| `ddgs` | DuckDuckGo as a search provider option. |
 | `PyMuPDF` | PDF page rendering in the side viewer panel and form-filling. (Note: AGPL-3.0) |
 | `markitdown` | Office/EPUB document text extraction (converts .docx/.xlsx/.pptx/.xls/.epub to Markdown). |
 

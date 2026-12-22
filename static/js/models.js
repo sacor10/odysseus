@@ -18,6 +18,7 @@ let _cachedItems = []; // cached /api/models items for model-switch dropdown
 let _lastFetchTime = 0;
 let _fetchInflight = null;
 let _fetchSeq = 0;
+let _launcherConnect = null;
 const _FETCH_CACHE_TTL = 30000; // 30s client-side cache for /api/models
 const COLLAPSE_KEY = 'odysseus-models-collapsed';
 const FAVORITES_KEY = 'odysseus-model-favorites';
@@ -26,6 +27,24 @@ const SORT_KEY = 'odysseus-model-sort';
 
 export function init(apiBase) {
   API_BASE = apiBase;
+}
+
+function _connectLauncherModel() {
+  if (!_launcherConnect) {
+    _launcherConnect = fetch(`${API_BASE}/api/model-endpoints/connect-launcher`, {
+      method: 'POST', credentials: 'same-origin',
+    }).then(async res => {
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body.detail || `HTTP ${res.status}`);
+      }
+      return res.json();
+    }).catch(error => {
+      _launcherConnect = null;
+      throw error;
+    });
+  }
+  return _launcherConnect;
 }
 
 // ── Collapse state persistence ──
@@ -190,6 +209,12 @@ export async function refreshModels(force = false, opts = {}) {
       }
     }
     try {
+      try {
+        await _connectLauncherModel();
+      } catch (error) {
+        console.error('Could not connect launcher model:', error);
+        uiModule.showError(`Could not connect local model: ${error.message}`);
+      }
       if (force) _fetchInflight = null;
       if (!_fetchInflight) {
         // Pass ?refresh=true on forced refreshes so the BACKEND's 30s

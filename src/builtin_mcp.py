@@ -176,7 +176,7 @@ async def register_builtin_servers(mcp_manager):
                 name=name,
                 transport="stdio",
                 command=python,
-                args=[script_path],
+                args=["--builtin-mcp", server_id] if getattr(sys, "frozen", False) else [script_path],
                 env=builtin_python_env(base_dir),
             )
             if ok:
@@ -196,6 +196,11 @@ async def register_builtin_servers(mcp_manager):
             logger.warning(f"Built-in MCP server script not found: {script_path}")
             continue
         _spawn_bg(_connect_python_server(server_id, script_path, name))
+
+    if (os.getenv("ODYSSEUS_DESKTOP_LOCAL") == "1"
+            and os.getenv("ODYSSEUS_ENABLE_DESKTOP_NPX_MCP") != "1"):
+        logger.info("Desktop NPX integrations are disabled until explicitly enabled.")
+        return
 
     # Register NPX-based servers in the background (they take longer to start)
     npx_path = _find_npx()

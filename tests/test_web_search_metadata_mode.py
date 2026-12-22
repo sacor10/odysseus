@@ -39,6 +39,8 @@ def test_search_reports_evidence_availability_independently_of_execution(monkeyp
     result = asyncio.run(WebSearchTool().execute(json.dumps({'query': 'example query'}), {}))
     assert result['exit_code'] == 0
     assert result['evidence_status'] == status
+    if not sources:
+        assert 'does not establish that no events or results exist' in result['output']
 
 
 @pytest.mark.parametrize('query', [

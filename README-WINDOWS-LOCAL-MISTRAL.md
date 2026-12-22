@@ -1,196 +1,173 @@
-# Odysseus for Windows: one-click local Ministral
+# Odysseus on Windows
 
-This bundle uses one entry point, `Odysseus.exe`, to start the local Ministral
-server and Odysseus in the correct order. Start the model manually only when
-you want to run it independently of Odysseus.
+The Windows installer and onboarding described here are development builds,
+not a validated production release. The installer is unsigned; Windows may
+show a warning. A clean-Windows installation, repair and uninstall still need
+release verification.
 
-The application itself is a PyInstaller **one-file** executable. It extracts
-its bundled application files to a temporary directory at startup. The model
-weights and CUDA llama.cpp runtime are large external prerequisites and are
-not duplicated inside the executable.
+## Install and start
 
-## What happens when you launch it
+Run `OdysseusSetup.exe`, choose an installation folder and finish the wizard.
+The default per-user executable is:
 
-1. Shows a small startup splash while the local services are checked.
-2. Finds the configured Ministral GGUF and native `llama-server.exe`.
-3. Reuses `http://127.0.0.1:8000` if it is already healthy and serving that
-   exact GGUF, then sends a short chat completion to verify it can generate
-   text. It does not take over or stop a server it did not start.
-4. Otherwise, starts llama.cpp in the background, bound to **127.0.0.1 only**,
-   with CUDA GPU offload, a 20,000-token context, and automatic flash
-   attention.
-5. Waits for the llama.cpp health and model-list APIs to confirm the expected
-   model has finished loading, then verifies an actual chat completion before
-   proceeding.
-6. Starts Odysseus and waits for the UI route to return an HTML page (the
-   login page is a valid ready state when authentication is enabled).
-7. Only then closes the splash and opens the browser UI.
-
-If a required dependency is missing, the executable shows an error explaining
-what is missing and exits without opening the Odysseus UI. The UI will not be
-shown with a dead, loading, or wrong-model endpoint.
-Only one launcher instance can run at a time. This avoids a second app instance
-reusing a model process that would be stopped when the first instance exits.
-
-## Required runtime dependencies
-
-### Application bundle
-
-- Windows 10 22H2 or Windows 11, 64-bit.
-- `Odysseus.exe`, produced by `build-windows-portable.ps1`. The companion
-  `README-WINDOWS-LOCAL-MISTRAL.md` explains required external runtimes.
-- No separately installed Python is needed to run a built bundle.
-- The app uses its persistent data under `%USERPROFILE%\.odysseus\data`.
-
-### Ministral model weights
-
-- The file must be named
-  `Ministral-3-14B-Instruct-2512-Q4_K_M.gguf`.
-- By default, the launcher searches the Hugging Face cache:
-
-  ```text
-  %USERPROFILE%\.cache\huggingface\hub\
-    models--mistralai--Ministral-3-14B-Instruct-2512-GGUF\
-      snapshots\<snapshot>\Ministral-3-14B-Instruct-2512-Q4_K_M.gguf
-  ```
-
-- The model is approximately 8.24 GB. Keep enough additional free disk space
-  for temporary downloads and application data.
-- If you keep the GGUF somewhere else, set `ODYSSEUS_LOCAL_MODEL` to its full
-  path before starting `Odysseus.exe`.
-
-### Native llama.cpp server
-
-- A Windows x64 build of llama.cpp that includes `llama-server.exe`.
-- Keep all runtime DLLs from the same llama.cpp release beside
-  `llama-server.exe`. A CUDA release typically includes `ggml-cuda.dll`, the
-  llama/ggml DLLs, and CUDA runtime libraries such as `cudart64_13.dll`,
-  `cublas64_13.dll`, and `cublasLt64_13.dll`. Use the complete release folder;
-  do not mix DLLs from different builds.
-- By default, the launcher checks these locations in order:
-
-  ```text
-  <application bundle>\_internal\llama\llama-server.exe
-  <application bundle>\_internal\llama-server.exe
-  <application bundle>\llama\llama-server.exe
-  <application bundle>\llama-server.exe
-  %USERPROFILE%\llama.cpp\build-cuda\bin\Release\llama-server.exe
-  %USERPROFILE%\llama.cpp\build\bin\Release\llama-server.exe
-  %USERPROFILE%\bin\llama-server.exe
-  ```
-
-- To use a different installation, set `ODYSSEUS_LLAMA_SERVER` to the full
-  path of its `llama-server.exe`. Its DLLs must remain in that executable's
-  directory.
-- For CUDA acceleration, install a current NVIDIA driver compatible with the
-  CUDA runtime shipped with your llama.cpp release. A separate CUDA Toolkit is
-  not required when the release's runtime DLLs are present. The launcher asks
-  llama.cpp to offload up to 99 layers and selects CUDA device 0 by default.
-- For this 14B Q4 model and 20K context, a laptop GPU with 24 GB of VRAM is
-  recommended. If another application has reserved too much VRAM, the model
-  can fail during load; close GPU-heavy applications and relaunch. CPU-only
-  fallback is not the configured performance profile.
-
-## Ports and network scope
-
-- Ministral API: `127.0.0.1:8000` (local machine only).
-- Odysseus UI/API: `127.0.0.1:7011` by default.
-- Keep the model server bound to loopback. Do not expose port 8000 to a LAN or
-  the public internet; it is a local model API, not an authenticated public
-  service.
-- The local model can run without internet after its files are downloaded.
-  Optional web search, calendar synchronization, email, and other integrations
-  have their own settings and credentials; the launcher does not claim those
-  services are configured merely because the model is online.
-
-## Configuration
-
-Set optional environment variables before launching:
-
-| Variable | Default | Purpose |
-| --- | --- | --- |
-| `ODYSSEUS_LOCAL_MODEL` | Search the Hugging Face cache for the expected GGUF | Use a GGUF at a different path. |
-| `ODYSSEUS_LLAMA_SERVER` | Search the bundle, standard user install folders, then `PATH` | Use a specific `llama-server.exe`. |
-| `ODYSSEUS_MODEL_START_TIMEOUT` | `900` seconds | Maximum time to wait for model loading; allowed range is 30–3600 seconds. |
-| `ODYSSEUS_REQUIRE_LOCAL_MODEL` | `1` on Windows | Set to `0` only to bypass the local Ministral check and start the general Odysseus app without it. |
-| `APP_BIND` | `127.0.0.1` | Odysseus bind address. Keep the loopback default for local-only use. |
-| `APP_PORT` | `7011` | Odysseus web/API port. |
-
-Example PowerShell override for a model stored outside the Hugging Face cache:
-
-```powershell
-$env:ODYSSEUS_LOCAL_MODEL = 'D:\AI\Models\Ministral-3-14B-Instruct-2512-Q4_K_M.gguf'
-$env:ODYSSEUS_LLAMA_SERVER = 'C:\Tools\llama.cpp\llama-server.exe'
-& 'C:\Path\To\Odysseus\Odysseus.exe'
+```text
+%LOCALAPPDATA%\Programs\Odysseus\Odysseus.exe
 ```
 
-These are per-process settings. To make them permanent for your Windows user,
-use Windows Environment Variables or a shortcut that sets them.
+Pin that executable or its Start menu shortcut to the taskbar. Re-run the
+installer in the same folder to repair the application without removing data.
+The bundled application does not require Python or Node.js to be installed.
+The portable application is a PyInstaller one-file executable.
+Optional integrations may have separate dependencies.
 
-## Normal use and shutdown
+On the first launch, local desktop use does not require an Odysseus account.
+Odysseus starts without a local model; no model is preselected. Choose one of:
 
-- Start the stack by double-clicking `Odysseus.exe`.
-- Keep the model loaded while the Odysseus tray icon is running. Use the tray
-  menu's **Exit** command to stop Odysseus and a model server that this
-  launcher started.
-- If an already-running server was reused, **Exit does not stop it**. This
-  avoids terminating a service that another application or terminal owns.
-- The model server starts without a console window. Its output is written to:
+- Inspect a public Hugging Face repository and approve download of a single
+  GGUF file, after reviewing its size and model card/license. Downloads use
+  public access, not an existing Hugging Face token. The file is pinned to the
+  inspected revision and checked against its reported SHA-256. Files without
+  an LFS SHA-256, split files, and private or gated repositories are not
+  supported by this first-run download flow.
+- Select an existing GGUF file.
+- Connect an existing model server.
+- Connect an HTTPS cloud provider. A short verification prompt is sent to the
+  provider and may incur charges.
 
-  ```text
-  %LOCALAPPDATA%\Odysseus\logs\llama-server.log
-  ```
+Desktop setup rejects Qwen, QwQ and QvQ names. Name-based filtering cannot
+identify a model whose origin has been hidden or renamed; inspect model cards
+before selecting files or external services.
 
-## Troubleshooting
+The wizard can install a pinned, integrity-checked Windows llama.cpp `b13584`
+runtime after approval: either the **Vulkan GPU** runtime (~30 MB, works across
+NVIDIA, AMD, and Intel GPUs with Vulkan drivers; recommended when a GPU is
+detected) or the **CPU** runtime (~27 MB, does not use a GPU). Model downloads
+are separate and can be much larger. The wizard displays detected RAM, GPU/VRAM,
+free disk space, and the managed models directory, along with rough fit
+estimates; file size is not a guarantee of available memory, quality or
+agent-tool support. Local models start on later Odysseus launches unless the
+checkbox is cleared; this does not start Odysseus with Windows.
+In desktop mode, old `ODYSSEUS_LOCAL_MODEL` and
+`ODYSSEUS_REQUIRE_LOCAL_MODEL` environment variables do not override the
+wizard's saved choice or auto-start setting.
 
-### “The Ministral GGUF model was not found”
+Odysseus checks that the chosen model can produce a short response. This
+confirms connectivity, not the accuracy of its answers or its ability to use
+agent tools. Small or incompatible models may not work well for chat or agent
+tasks. Existing externally managed servers are never stopped by the launcher.
+Desktop mode does not automatically select an embedding model. Semantic memory
+and retrieval may be unavailable until you explicitly configure an embedding
+endpoint and model, or set `FASTEMBED_MODEL` to a supported model you choose.
+The latter can download that separate embedding model on first use; review its
+source, size and license first. Configured remote endpoints receive text to embed.
+Optional local transcription and image-mask features likewise require an
+explicit `ODYSSEUS_STT_MODEL`, `ODYSSEUS_SAM_MODEL`, or
+`ODYSSEUS_GROUNDING_MODEL` choice in desktop mode; their first use may download
+the chosen model. Review its source, size and license before configuring it.
+Local Kokoro speech synthesis requires `ODYSSEUS_TTS_MODEL=hexgrad/Kokoro-82M`
+and may download that model on first use.
+Remote speech providers also require the corresponding environment variable
+to match the selected model; they receive the audio or text you submit.
+In first-run testing, one local model invented news and a workspace tool result,
+and could not report the executable location. Do not rely on these capabilities
+until the live-model release tests pass for the model you choose.
 
-Check that the exact Q4_K_M GGUF filename exists in the Hugging Face cache
-layout above, or set `ODYSSEUS_LOCAL_MODEL` to the correct full path.
+## Uninstall
 
-### “The native llama.cpp server was not found”
+Use Windows Installed apps to uninstall. The uninstaller asks separately whether
+to delete personal data and logs, and whether to delete downloaded models and
+the managed runtime. It confirms the selected folders before deletion:
+`%USERPROFILE%\.odysseus\data`, `models`, `runtime`, and
+`%LOCALAPPDATA%\Odysseus\logs`. Files outside those folders, including imported GGUF files, are not deleted.
+Linked data folders are not recursively removed. Close Odysseus first.
 
-Install the Windows x64 llama.cpp runtime, including `llama-server.exe`, or set
-`ODYSSEUS_LLAMA_SERVER`. Keep the release DLLs next to the executable. If the
-server executable starts and immediately exits, inspect its log file for a
-missing DLL, incompatible NVIDIA driver, unsupported CUDA runtime, or GPU
-memory allocation error.
+## Clone-based setup
 
-### “Port 8000 is already serving a different model”
+On Windows, run:
 
-Another server owns the configured model port. Stop that specific service
-cleanly, or ensure it is serving the expected GGUF before launching Odysseus.
-The launcher will not silently replace a server that is serving another model.
+```powershell
+git clone https://github.com/sacor10/odysseus.git
+cd odysseus
+powershell -ExecutionPolicy Bypass -File .\launch-windows.ps1
+```
 
-### Model startup times out or exits
+The script asks before installing Python packages and can offer Python and
+optional Node.js through Windows Package Manager. If Windows Package Manager
+is missing or cannot supply the specified version, install the component
+manually from its official source. Clone-based setup keeps its data in the
+repository's `data` directory unless `ODYSSEUS_DATA_DIR` is set; it does not
+automatically migrate a packaged installation's profile.
+The Windows bootstrap requires 64-bit Python 3.12 and installs the pinned,
+hash-verified wheels in `requirements-windows-lock.txt` (approximately 160 MiB,
+plus bootstrap packages). An existing `venv`
+using another Python version must be preserved or moved aside before retrying.
+When `requirements.txt` changes, regenerate and validate the Windows lock
+before using this bootstrap. Clean-Windows validation is still required.
 
-Read `%LOCALAPPDATA%\Odysseus\logs\llama-server.log`. Check GPU memory with
-`nvidia-smi`, close GPU-heavy programs, and confirm the model file is complete.
-For slow storage or first-time CUDA initialization, increase
-`ODYSSEUS_MODEL_START_TIMEOUT` (up to 3600 seconds).
+Existing authentication settings and non-loopback deployments remain
+authenticated. Keep network-accessible deployments authenticated and do not
+expose the local model server publicly. In account-free desktop mode the app
+restricts requests to its loopback origin, but other software running as the
+same Windows user is not a security boundary.
 
-### Odysseus does not reach readiness
+## Build and validate
 
-The browser is intentionally not opened until the Odysseus UI route returns
-HTTP 200 with HTML. Check that port 7011 is available and review the Odysseus
-application logs under `%USERPROFILE%\.odysseus\data\logs`.
-
-## Build the Windows bundle from source
-
-Build on Windows with Python 3.11 or newer. The build script installs the project's Python requirements and PyInstaller,
-then writes the standalone executable and a copy of this guide without
-deleting the repository's existing `build` or `dist` directories:
+On Windows with Python 3.11+ and the project build dependencies:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\build-windows-portable.ps1
+powershell -ExecutionPolicy Bypass -File .\build-windows-installer.ps1
 ```
 
-The executable is:
+The unsigned outputs are `dist-oneclick-ready\Odysseus.exe` and
+`dist-installer\OdysseusSetup.exe`. The portable build script installs the
+project's Python build dependencies. Release artifacts require appropriate code
+signing and independent clean-machine testing.
 
-```text
-dist-oneclick-ready\Odysseus.exe
+To run the packaged first-run prompt test, install the repository's existing
+Playwright dependencies, exit other Odysseus instances, and supply a model
+you chose explicitly:
+
+```powershell
+node .\scripts\test-windows-first-run.mjs --exe .\dist-oneclick-ready\Odysseus.exe --model C:\Models\chosen-model.gguf
 ```
 
-The build output is `dist-oneclick-ready\Odysseus.exe`, next to this README.
-Model weights and the llama.cpp runtime are deliberately separate prerequisites
-so the model and large CUDA libraries are not duplicated in the executable.
+Pass `--runtime vulkan` to test with the pinned Vulkan GPU runtime instead of
+the default CPU runtime (`--runtime cpu`).
+
+The test uses temporary application data, approves and downloads the selected
+managed runtime, selects the supplied model, sends real prompts through the UI, and
+restarts with model auto-start both disabled and enabled. It requires internet
+access for the runtime and news checks. Add `--basic-only` to skip the news,
+executable-location and agent-tool prompts; the runtime download still
+requires internet. A failed prompt is a failure, not proof the installation
+works. This isolated-profile test is not a clean-Windows VM test. Windows CI
+checks deterministic setup contracts and installer compilation only; it does
+not replace live-model, live GPU-model, installer-lifecycle, or clean-VM testing.
+
+With the project's existing Python and Node test dependencies installed, run
+the onboarding UI regression tests with:
+
+```powershell
+node --test .\tests\desktopSetupUi.test.mjs .\tests\firstRunSse.test.mjs
+```
+
+The UI test uses Microsoft Edge when installed at its standard Windows path,
+or the browser specified by `ODYSSEUS_TEST_BROWSER`.
+
+## Troubleshooting
+
+- The model server uses `127.0.0.1:8000`; Odysseus defaults to
+  `127.0.0.1:7011` in the packaged app. A conflicting model server is not
+  stopped or silently replaced.
+- Inspect `%LOCALAPPDATA%\Odysseus\logs\llama-server.log` if a local model
+  fails to load. Models and contexts can require much more RAM than their file
+  size.
+- To use an existing compatible runtime, set `ODYSSEUS_LLAMA_SERVER` to its
+  `llama-server.exe` path before launching. Keep its matching DLLs alongside it.
+- The packaged app stores data under `%USERPROFILE%\.odysseus\data`. Its
+  browser-based UI is local; closing the browser does not stop the app. Use
+  the notification-area icon's **Exit** command to stop its owned model server.
+- Desktop NPX-based integrations are disabled by default to avoid unapproved
+  package downloads. `ODYSSEUS_ENABLE_DESKTOP_NPX_MCP=1` explicitly enables
+  their existing startup behavior, which can download packages.

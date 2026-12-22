@@ -126,7 +126,7 @@ def _call_provider(provider_name: str, query: str, count: int, time_filter: str 
 
 
 # If the self-hosted SearXNG instance is up but all enabled engines return
-# empty, fall back to the no-key provider so "search X" still works on fresh
+# empty, fall back to no-key metasearch so "search X" can work on fresh
 # installs. Users can override/disable with `search_fallback_chain`.
 _FALLBACK_ORDER = ["duckduckgo"]
 
@@ -147,7 +147,7 @@ def _build_provider_chain(primary: str) -> List[str]:
     for provider in set(chain) - set(configured):
         logger.warning("Skipping unconfigured search provider: %s", provider)
     if primary == "searxng" and "searxng_yep" not in configured:
-        # The no-key DuckDuckGo fallback can be configured yet unavailable or
+        # The no-key DDGS fallback can be configured yet unavailable or
         # CAPTCHA-limited. Always retain a distinct engine on the private
         # metasearch instance before reporting retrieval failure.
         configured.insert(1, "searxng_yep")

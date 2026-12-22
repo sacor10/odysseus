@@ -28,6 +28,47 @@ if __name__ == "__main__":
     import multiprocessing
     multiprocessing.freeze_support()
 
+
+def _run_frozen_mcp():
+    if not getattr(sys, "frozen", False) or len(sys.argv) != 3 or sys.argv[1] != "--builtin-mcp":
+        return False
+    scripts = {
+        "image_gen": "image_gen_server.py",
+        "memory": "memory_server.py",
+        "rag": "rag_server.py",
+        "email": "email_server.py",
+    }
+    server = sys.argv[2]
+    if server not in scripts:
+        raise SystemExit("Unknown built-in MCP server.")
+    if os.name == "nt":
+        import ctypes
+        import msvcrt
+        from ctypes import wintypes
+
+        get_handle = ctypes.windll.kernel32.GetStdHandle
+        get_handle.restype = wintypes.HANDLE
+        for attribute, handle_id, mode, flags in (
+            ("stdin", -10, "r", os.O_RDONLY),
+            ("stdout", -11, "w", os.O_WRONLY),
+            ("stderr", -12, "w", os.O_WRONLY),
+        ):
+            if getattr(sys, attribute) is None:
+                handle = get_handle(handle_id)
+                if not handle or handle == wintypes.HANDLE(-1).value:
+                    raise SystemExit(f"Built-in MCP server has no {attribute} pipe.")
+                stream = os.fdopen(msvcrt.open_osfhandle(handle, flags), mode, encoding="utf-8")
+                setattr(sys, attribute, stream)
+    import runpy
+    script = Path(sys._MEIPASS) / "mcp_servers" / scripts[server]
+    sys.argv = [str(script)]
+    runpy.run_path(str(script), run_name="__main__")
+    return True
+
+
+if __name__ == "__main__" and _run_frozen_mcp():
+    raise SystemExit(0)
+
 # Define a dummy NullWriter to suppress standard stream crashes (isatty etc.) in GUI mode
 class NullWriter:
     def write(self, text):
@@ -48,13 +89,44 @@ _llama_server_process = None
 _llama_server_log = None
 _llama_server_started_by_us = False
 _instance_mutex_handle = None
-MODEL_FILENAME = "Ministral-3-14B-Instruct-2512-Q4_K_M.gguf"
+_desktop_model_lock = threading.Lock()
 MODEL_PORT = 8000
 MODEL_HOST = "127.0.0.1"
 
 
+def _headless():
+    return os.getenv("ODYSSEUS_HEADLESS", "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _configure_desktop_auth():
+    if not getattr(sys, "frozen", False) and os.getenv("ODYSSEUS_SOURCE_DESKTOP") != "1":
+        return
+    from dotenv import load_dotenv
+
+    load_dotenv(encoding="utf-8-sig")
+    if os.getenv("APP_BIND", "127.0.0.1").strip().lower() not in {
+        "127.0.0.1", "::1", "localhost",
+    }:
+        return
+    auth_setting = os.getenv("AUTH_ENABLED")
+    if auth_setting is not None:
+        if auth_setting.strip().lower() != "false":
+            return
+    else:
+        from src.constants import AUTH_FILE
+
+        if Path(AUTH_FILE).exists():
+            return
+        os.environ["AUTH_ENABLED"] = "false"
+    os.environ["ODYSSEUS_DESKTOP_LOCAL"] = "1"
+
+
 class DependencyStartupError(RuntimeError):
     """A required local service could not be made ready."""
+
+
+class DefaultLocalModelNotFound(DependencyStartupError):
+    """The optional default model is not present in the usual cache."""
 
 
 def _local_json(url, timeout=1.0):
@@ -98,34 +170,30 @@ def _acquire_single_instance():
     return True
 
 
-def _find_local_model():
-    configured = os.getenv("ODYSSEUS_LOCAL_MODEL")
-    if configured:
-        model = Path(os.path.expandvars(configured)).expanduser()
-        if model.is_file():
-            return model.resolve()
-        raise DependencyStartupError(
-            f"ODYSSEUS_LOCAL_MODEL points to a file that does not exist:\n{model}"
-        )
+def _find_local_model(selected_path=None):
+    from src.desktop_setup import is_prohibited_desktop_model
+    configured = selected_path or os.getenv("ODYSSEUS_LOCAL_MODEL")
+    if not configured:
+        from src.desktop_setup import DesktopSetupError, load_desktop_setup
 
-    cache_root = (
-        Path.home()
-        / ".cache"
-        / "huggingface"
-        / "hub"
-        / "models--mistralai--Ministral-3-14B-Instruct-2512-GGUF"
-        / "snapshots"
-    )
-    matches = list(cache_root.glob(f"*/{MODEL_FILENAME}"))
-    matches = [path for path in matches if path.is_file()]
-    if matches:
-        return max(matches, key=lambda path: path.stat().st_mtime).resolve()
-    raise DependencyStartupError(
-        "The Ministral GGUF model was not found.\n\n"
-        f"Expected Hugging Face cache file:\n{cache_root}\\<snapshot>\\{MODEL_FILENAME}\n\n"
-        "Download the model first, or set ODYSSEUS_LOCAL_MODEL to its full path. "
-        "Odysseus was not started."
-    )
+        try:
+            setup = load_desktop_setup()
+        except DesktopSetupError as exc:
+            raise DependencyStartupError(str(exc)) from exc
+        if setup is None or setup.source != "local_file":
+            raise DefaultLocalModelNotFound("No local model has been selected.")
+        configured = setup.model_path
+    model = Path(os.path.expandvars(configured)).expanduser()
+    if is_prohibited_desktop_model(str(model)):
+        raise DependencyStartupError("This model is not supported.")
+    if model.suffix.lower() != ".gguf":
+        raise DependencyStartupError("The selected local model must be a GGUF file.")
+    if model.is_file():
+        resolved = model.resolve()
+        if is_prohibited_desktop_model(str(resolved)):
+            raise DependencyStartupError("This model is not supported.")
+        return resolved
+    raise DependencyStartupError(f"The selected local model does not exist:\n{model}")
 
 
 def _find_llama_server():
@@ -139,12 +207,25 @@ def _find_llama_server():
             f"ODYSSEUS_LLAMA_SERVER points to a file that does not exist:\n{executable}"
         )
 
+    from src.constants import DATA_DIR
+    from src.windows_runtime import (
+        RuntimeInstallError, installed_cpu_runtime, installed_vulkan_runtime,
+    )
+
+    runtime_root = Path(DATA_DIR).parent / "runtime"
+    try:
+        managed_vulkan = installed_vulkan_runtime(runtime_root)
+        managed_cpu = installed_cpu_runtime(runtime_root)
+    except RuntimeInstallError as exc:
+        raise DependencyStartupError(str(exc)) from exc
     bundle_root = Path(getattr(sys, "_MEIPASS", Path(sys.executable).parent))
     candidates.extend([
         bundle_root / "llama" / "llama-server.exe",
         bundle_root / "llama-server.exe",
         Path(sys.executable).parent / "llama" / "llama-server.exe",
         Path(sys.executable).parent / "llama-server.exe",
+        *([managed_vulkan] if managed_vulkan else []),
+        *([managed_cpu] if managed_cpu else []),
         Path.home() / "llama.cpp" / "build-cuda" / "bin" / "Release" / "llama-server.exe",
         Path.home() / "llama.cpp" / "build" / "bin" / "Release" / "llama-server.exe",
         Path.home() / "bin" / "llama-server.exe",
@@ -158,7 +239,7 @@ def _find_llama_server():
             return candidate.resolve()
     raise DependencyStartupError(
         "The native llama.cpp server was not found.\n\n"
-        "Install a Windows CUDA build of llama.cpp, or set "
+        "Install the managed CPU or Vulkan GPU runtime in desktop setup, or set "
         "ODYSSEUS_LLAMA_SERVER to the full path of llama-server.exe. "
         "Keep the llama.cpp runtime DLLs beside it. Odysseus was not started."
     )
@@ -176,13 +257,27 @@ def _model_ids(response):
                 for key in ("id", "name", "model")
                 if model.get(key)
             )
+            aliases = model.get("aliases")
+            if isinstance(aliases, list):
+                ids.extend(alias for alias in aliases if isinstance(alias, str) and alias)
     return ids
 
 
+def _matching_model_ids(expected, response):
+    from src.desktop_setup import same_model_path
+    if not isinstance(response, dict):
+        return []
+    records = response.get("data") or response.get("models") or []
+    matched = []
+    for record in records:
+        ids = _model_ids({"data": [record]})
+        if any(same_model_path(expected, model_id) for model_id in ids):
+            matched.extend(ids)
+    return matched
+
+
 def _model_matches(expected, response):
-    expected_name = expected.name.casefold()
-    return any(Path(model_id.replace("\\", "/")).name.casefold() == expected_name
-               for model_id in _model_ids(response))
+    return bool(_matching_model_ids(expected, response))
 
 
 def _local_chat_completion(model_id, timeout=30.0):
@@ -206,22 +301,23 @@ def _local_chat_completion(model_id, timeout=30.0):
         return json.loads(response.read().decode("utf-8"))
 
 
-def _verify_model_generation(model_ids):
+def _verify_model_generation(model_ids, expected_model):
+    from src.desktop_setup import same_model_path
     model_id = next(
         (value for value in model_ids
-         if Path(value.replace("\\", "/")).name.casefold() == MODEL_FILENAME.casefold()),
+         if same_model_path(value, expected_model)),
         None,
     )
     if not model_id:
         raise DependencyStartupError(
-            "The expected Ministral model was listed as ready, but its model ID "
+            "The expected local model was listed as ready, but its model ID "
             "could not be used for a generation check."
         )
     try:
         result = _local_chat_completion(model_id)
     except (OSError, URLError, ValueError) as exc:
         raise DependencyStartupError(
-            "Ministral loaded, but its chat-completion readiness check failed:\n"
+            "The local model loaded, but its chat-completion readiness check failed:\n"
             f"{exc}\n\nOdysseus was not opened."
         ) from exc
     choices = result.get("choices") if isinstance(result, dict) else None
@@ -233,7 +329,7 @@ def _verify_model_generation(model_ids):
     content = message.get("content") if isinstance(message, dict) else None
     if not isinstance(content, str) or not content.strip():
         raise DependencyStartupError(
-            "Ministral loaded, but its chat-completion readiness check returned "
+            "The local model loaded, but its chat-completion readiness check returned "
             "no response text. Odysseus was not opened."
         )
 
@@ -252,10 +348,31 @@ def _endpoint_state(expected_model):
         models = _local_json(base + "/v1/models")
     except (OSError, URLError, ValueError):
         return "loading", []
-    ids = _model_ids(models)
-    if _model_matches(expected_model, models):
+    ids = _matching_model_ids(expected_model, models)
+    if ids:
         return "ready", ids
-    return "wrong-model", ids
+    return "wrong-model", _model_ids(models)
+
+
+def _cookbook_model_status(expected_model, started_by_launcher):
+    if started_by_launcher and (
+        _llama_server_process is None or _llama_server_process.poll() is not None
+    ):
+        state, ids = "unavailable", []
+    else:
+        state, ids = _endpoint_state(expected_model)
+    return {
+        "model": expected_model.name,
+        "status": {
+            "ready": "ready",
+            "loading": "loading",
+            "unavailable": "stopped",
+            "wrong-model": "wrong model",
+        }[state],
+        "base_url": f"http://{MODEL_HOST}:{MODEL_PORT}/v1",
+        "started_by_launcher": started_by_launcher,
+        "verified_model_ids": ids if state == "ready" else [],
+    }
 
 
 def _server_log_path():
@@ -278,13 +395,13 @@ def _startup_timeout():
     return timeout
 
 
-def ensure_local_model_server(start_timeout=None):
-    """Start Ministral if needed and wait until the expected GGUF is served."""
+def ensure_local_model_server(start_timeout=None, *, model=None):
+    """Start the configured local model and wait until it is ready."""
     global _llama_server_process, _llama_server_log, _llama_server_started_by_us
-    model = _find_local_model()
+    model = model if model is not None else _find_local_model()
     state, model_ids = _endpoint_state(model)
     if state == "ready":
-        _verify_model_generation(model_ids)
+        _verify_model_generation(model_ids, model)
         return False
     if state == "wrong-model":
         port = MODEL_PORT
@@ -311,12 +428,13 @@ def ensure_local_model_server(start_timeout=None):
     environment = os.environ.copy()
     environment["CUDA_VISIBLE_DEVICES"] = environment.get("CUDA_VISIBLE_DEVICES", "0")
     environment["PATH"] = str(executable.parent) + os.pathsep + environment.get("PATH", "")
+    ngl = "0" if executable.parent.name.endswith("-cpu") else "99"
     command = [
         str(executable),
         "--model", str(model),
         "--host", MODEL_HOST,
         "--port", port,
-        "-ngl", "99",
+        "-ngl", ngl,
         "-c", "20000",
         "--flash-attn", "auto",
     ]
@@ -336,7 +454,7 @@ def ensure_local_model_server(start_timeout=None):
         _llama_server_log = None
         state, model_ids = _endpoint_state(model)
         if state == "ready":
-            _verify_model_generation(model_ids)
+            _verify_model_generation(model_ids, model)
             return False
         raise DependencyStartupError(
             f"Could not start llama-server.exe:\n{exc}\n\nLog file: {log_path}"
@@ -347,7 +465,7 @@ def ensure_local_model_server(start_timeout=None):
         state, model_ids = _endpoint_state(model)
         if state == "ready":
             try:
-                _verify_model_generation(model_ids)
+                _verify_model_generation(model_ids, model)
             except DependencyStartupError:
                 _stop_local_model_server()
                 raise
@@ -355,17 +473,52 @@ def ensure_local_model_server(start_timeout=None):
         if _llama_server_process.poll() is not None:
             _stop_local_model_server()
             raise DependencyStartupError(
-                "llama-server.exe exited before the Ministral model became ready.\n\n"
+                "llama-server.exe exited before the local model became ready.\n\n"
                 f"Review the startup log:\n{log_path}"
             )
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             _stop_local_model_server()
             raise DependencyStartupError(
-                f"Ministral did not become ready at {base} within {timeout:g} seconds.\n\n"
+                f"The local model did not become ready at {base} within {timeout:g} seconds.\n\n"
                 f"Review the startup log:\n{log_path}"
             )
         time.sleep(min(1.0, remaining))
+
+
+def _prepare_launcher_model():
+    setting = os.getenv("ODYSSEUS_REQUIRE_LOCAL_MODEL")
+    if os.name != "nt":
+        return None, False, None
+    desktop_launch = getattr(sys, "frozen", False) or os.getenv("ODYSSEUS_SOURCE_DESKTOP") == "1"
+    if desktop_launch:
+        from src.desktop_setup import DesktopSetupError, load_desktop_setup
+
+        try:
+            setup = load_desktop_setup()
+        except DesktopSetupError as exc:
+            raise DependencyStartupError(str(exc)) from exc
+        if setup is None or setup.source != "local_file" or not setup.auto_start:
+            return None, False, None
+        model = _find_local_model(setup.model_path)
+        return model, ensure_local_model_server(model=model), None
+    if setting is not None and setting.strip().lower() in {
+        "0", "false", "no", "off",
+    }:
+        return None, False, None
+    if not os.getenv("ODYSSEUS_LOCAL_MODEL"):
+        from src.desktop_setup import DesktopSetupError, load_desktop_setup
+
+        try:
+            setup = load_desktop_setup()
+        except DesktopSetupError as exc:
+            raise DependencyStartupError(str(exc)) from exc
+        if setup is None or setup.source != "local_file" or not setup.auto_start:
+            if setting is not None and (setup is None or setup.source != "local_file"):
+                raise DefaultLocalModelNotFound("No local model has been selected.")
+            return None, False, None
+    model = _find_local_model()
+    return model, ensure_local_model_server(model=model), None
 
 
 def _stop_local_model_server():
@@ -385,19 +538,77 @@ def _stop_local_model_server():
         _llama_server_log = None
 
 
+def _start_desktop_model(app, model_path, auto_start):
+    from src.desktop_setup import DesktopSetup, DesktopSetupError, same_model_path, validate_desktop_setup
+
+    setup = validate_desktop_setup(DesktopSetup(
+        source="local_file", model=model_path, model_path=model_path, auto_start=auto_start
+    ))
+    model = Path(setup.model_path)
+    if not model.is_file():
+        raise DesktopSetupError(f"The selected local model does not exist:\n{model}")
+    model = model.resolve()
+    setup = validate_desktop_setup(DesktopSetup(
+        source="local_file", model=str(model), model_path=str(model), auto_start=auto_start
+    ))
+    with _desktop_model_lock:
+        status = getattr(app.state, "launcher_model_status", None)
+        if _llama_server_started_by_us and status:
+            current = status()
+            if not any(same_model_path(model, item) for item in current.get("verified_model_ids", [])):
+                _stop_local_model_server()
+                app.state.launcher_model_status = None
+                app.state.desktop_pending_setup = None
+        try:
+            started = ensure_local_model_server(model=model)
+        except DependencyStartupError as exc:
+            raise DesktopSetupError(str(exc)) from exc
+        started = started or _llama_server_started_by_us
+        previous = getattr(app.state, "desktop_pending_setup", None)
+        if not started and previous and previous[0].model_path == str(model):
+            started = previous[1]
+        app.state.launcher_model_status = lambda: _cookbook_model_status(model, started)
+        app.state.desktop_pending_setup = (setup, started)
+    return {"model": str(model), "started_by_launcher": started}
+
+
+def _browse_desktop_model():
+    import tkinter as tk
+    from tkinter import filedialog
+
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        root.attributes("-topmost", True)
+        return filedialog.askopenfilename(
+            title="Select a GGUF model", filetypes=[("GGUF model", "*.gguf")]
+        )
+    finally:
+        root.destroy()
+
+
 atexit.register(_stop_local_model_server)
 
 
 def show_startup_error(error):
     message = f"Odysseus did not start because a required dependency is unavailable.\n\n{error}"
-    if os.name == "nt":
+    if os.name == "nt" and not _headless():
         import ctypes
         ctypes.windll.user32.MessageBoxW(None, message, "Odysseus startup check", 0x10)
     else:
         print(message, file=sys.stderr)
 
+
+def show_startup_warning(message):
+    if os.name == "nt" and not _headless():
+        import ctypes
+        ctypes.windll.user32.MessageBoxW(None, message, "Odysseus model notice", 0x30)
+    else:
+        print(message, file=sys.stderr)
+
+
 # If running from a frozen PyInstaller bundle, launch the splash screen IMMEDIATELY
-if getattr(sys, 'frozen', False):
+if getattr(sys, 'frozen', False) and not _headless():
     import tkinter as tk
 
     def show_splash_instantly():
@@ -419,8 +630,8 @@ if getattr(sys, 'frozen', False):
             splash_root.geometry(f"{w}x{h}+{x}+{y}")
 
             tk.Label(splash_root, text="⛵ Odysseus", font=("Segoe UI", 22, "bold"), bg="#1a1c23", fg="#e06c75").pack(pady=(22, 2))
-            tk.Label(splash_root, text="Checking local Ministral and Odysseus...", font=("Segoe UI", 10), bg="#1a1c23", fg="#d1d4e0").pack(pady=2)
-            tk.Label(splash_root, text="The app opens only after both services are ready.", font=("Segoe UI", 8, "italic"), bg="#1a1c23", fg="#5c6370").pack(pady=(12, 0))
+            tk.Label(splash_root, text="Starting Odysseus...", font=("Segoe UI", 10), bg="#1a1c23", fg="#d1d4e0").pack(pady=2)
+            tk.Label(splash_root, text="Checking local services and the app.", font=("Segoe UI", 8, "italic"), bg="#1a1c23", fg="#5c6370").pack(pady=(12, 0))
 
             splash_root.attributes("-topmost", True)
             splash_root.mainloop()
@@ -513,21 +724,32 @@ if __name__ == "__main__":
         raise SystemExit(1)
 
     try:
-        if os.name == "nt" and os.getenv("ODYSSEUS_REQUIRE_LOCAL_MODEL", "1").lower() not in {
-            "0", "false", "no", "off",
-        }:
-            ensure_local_model_server()
+        local_model, local_model_started, model_warning = _prepare_launcher_model()
     except DependencyStartupError as exc:
         close_splash()
         show_startup_error(exc)
         raise SystemExit(1)
+    if model_warning:
+        show_startup_warning(model_warning)
 
+    _configure_desktop_auth()
     import uvicorn
     from app import app
 
+    if os.getenv("ODYSSEUS_DESKTOP_LOCAL") == "1":
+        app.state.desktop_start_model = lambda path, auto: _start_desktop_model(app, path, auto)
+        app.state.desktop_browse_model = _browse_desktop_model
+        app.state.desktop_stop_model = _stop_local_model_server
+
+    if local_model is not None:
+        app.state.launcher_model_status = lambda: _cookbook_model_status(
+            local_model, local_model_started
+        )
+
     bind_host = os.getenv("APP_BIND", "127.0.0.1")
     bind_port = int(os.getenv("APP_PORT", "7011"))
-    url = f"http://{bind_host}:{bind_port}"
+    url_host = f"[{bind_host}]" if ":" in bind_host else bind_host
+    url = f"http://{url_host}:{bind_port}"
 
     server = uvicorn.Server(uvicorn.Config(
         app,
@@ -548,7 +770,7 @@ if __name__ == "__main__":
         raise SystemExit(1)
 
     close_splash()
-    if getattr(sys, "frozen", False):
+    if (getattr(sys, "frozen", False) or os.getenv("ODYSSEUS_SOURCE_DESKTOP") == "1") and not _headless():
         webbrowser.open(url)
         threading.Thread(target=setup_system_tray, args=(url,), daemon=True).start()
     server_thread.join()

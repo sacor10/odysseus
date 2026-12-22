@@ -139,8 +139,9 @@ async function _ensureDefaultPendingChat() {
     if (!dc || !dc.endpoint_url || !dc.model) {
       try {
         const res = await fetch(`${API_BASE}/api/default-chat`, { credentials: 'same-origin' });
-        if (res.ok) dc = await res.json();
-      } catch (_) {}
+        if (!res.ok) return;
+        dc = await res.json();
+      } catch (_) { return; }
     }
     if (dc && dc.endpoint_url && dc.model) {
       if (seq !== _defaultPendingSeq) return;
@@ -163,6 +164,7 @@ async function _ensureDefaultPendingChat() {
       }
       return;
     }
+    if (dc && dc.explicit_selection_required) return;
     if (pending && pending.modelId) return;
     await _ensureModelCacheForFallback();
     // No configured default, or the configured default is gone/offline:

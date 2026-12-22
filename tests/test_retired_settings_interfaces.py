@@ -83,6 +83,25 @@ async def test_generic_settings_hide_and_preserve_retired_fallbacks(monkeypatch)
     assert store["tts_enabled"] is False
 
 
+@pytest.mark.asyncio
+async def test_desktop_default_model_changes_require_setup(monkeypatch):
+    from fastapi import HTTPException
+
+    store = {**settings_mod.DEFAULT_SETTINGS, "default_endpoint_id": "old", "default_model": "model"}
+    monkeypatch.setenv("ODYSSEUS_DESKTOP_LOCAL", "1")
+    monkeypatch.setattr(auth_routes, "migrate_from_settings", lambda: None)
+    monkeypatch.setattr(auth_routes, "_load_settings", lambda: dict(store))
+    saved = []
+    monkeypatch.setattr(auth_routes, "_save_settings", lambda value: saved.append(value))
+    set_settings = _route(auth_routes.setup_auth_routes(_AuthManager()), "/api/auth/settings", "POST")
+    with pytest.raises(HTTPException) as exc:
+        await set_settings(_Request({"default_model": "different"}, admin=True))
+    assert exc.value.status_code == 409
+    assert saved == []
+    await set_settings(_Request({"default_model": "model", "tts_enabled": False}, admin=True))
+    assert saved[0]["default_model"] == "model"
+
+
 def test_manage_settings_tombstones_legacy_fallback_key(monkeypatch):
     store = {
         **settings_mod.DEFAULT_SETTINGS,

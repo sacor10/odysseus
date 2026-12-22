@@ -2309,6 +2309,9 @@ def llm_call(url: str, model: str, messages: List[Dict], temperature: float = LL
              thinking_mode: Optional[str] = None,
              reasoning_effort: Optional[str] = None) -> str:
     """Synchronous LLM call with optional prompt type enhancement."""
+    from src.desktop_setup import is_desktop_model_allowed
+    if not is_desktop_model_allowed(model):
+        raise HTTPException(400, "This model is not supported in desktop mode.")
     h = _provider_headers(_detect_provider(url))
     # Tolerate headers that arrive as a JSON string (some sessions stored them
     # double-encoded) — otherwise h.update() throws "dictionary update sequence
@@ -2639,6 +2642,9 @@ async def llm_call_async(
     reasoning_effort: Optional[str] = None,
 ) -> str | tuple[str, str]:
     """Asynchronous LLM call using httpx with connection pooling, timeout, retry logic, and performance logging."""
+    from src.desktop_setup import is_desktop_model_allowed
+    if not is_desktop_model_allowed(model):
+        raise HTTPException(400, "This model is not supported in desktop mode.")
     provider = _detect_provider(url)
     messages_copy = _sanitize_llm_messages(messages)
 
@@ -2957,6 +2963,9 @@ async def stream_llm(url: str, model: str, messages: List[Dict], temperature: fl
                      tools: Optional[List[Dict]] = None, session_id: Optional[str] = None,
                      tool_choice_none: bool = False, workload: str = "foreground",
                      thinking_mode: Optional[str] = None, reasoning_effort: Optional[str] = None):
+    from src.desktop_setup import is_desktop_model_allowed
+    if not is_desktop_model_allowed(model):
+        raise HTTPException(400, "This model is not supported in desktop mode.")
     target_url = _stream_target_url(url)
     async with _local_model_slot(target_url, model, workload):
         async for chunk in _stream_llm_inner(

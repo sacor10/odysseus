@@ -1111,6 +1111,9 @@ def setup_cookbook_routes() -> APIRouter:
         for real TTY progress, streams ANSI-stripped output via log file."""
         protect_local_model_producer(request, req.remote_host)
         require_admin(request)
+        from src.desktop_setup import is_desktop_model_allowed
+        if any(not is_desktop_model_allowed(value or "") for value in (req.repo_id, req.include, req.local_dir)):
+            raise HTTPException(400, "This model is not supported in desktop mode.")
         # Defence-in-depth: even though this endpoint is admin-gated, refuse
         # values that would land in shell contexts with metacharacters.
         backend = (req.backend or "").strip().lower()
@@ -2065,6 +2068,9 @@ def setup_cookbook_routes() -> APIRouter:
         """
         protect_local_model_producer(request, req.remote_host)
         require_admin(request)
+        from src.desktop_setup import is_desktop_model_allowed
+        if any(not is_desktop_model_allowed(value or "") for value in (req.repo_id, req.cmd)):
+            raise HTTPException(400, "This model is not supported in desktop mode.")
         # Defence-in-depth: reject values that could break out of shell contexts.
         validate_remote_host(req.remote_host)
         req.ssh_port = validate_ssh_port(req.ssh_port)
@@ -3467,6 +3473,13 @@ def setup_cookbook_routes() -> APIRouter:
 
     # ── Cookbook state persistence (cross-device sync) ──
 
+    @router.get("/api/cookbook/launcher-model")
+    async def get_launcher_model(request: Request):
+        """Report the desktop launcher's model without claiming process ownership."""
+        require_admin(request)
+        status = getattr(request.app.state, "launcher_model_status", None)
+        return {"model": await asyncio.to_thread(status) if status else None}
+
     @router.get("/api/cookbook/state")
     async def get_cookbook_state(request: Request):
         """Load saved cookbook state (tasks, servers, presets, settings)."""
@@ -4130,8 +4143,9 @@ def setup_cookbook_routes() -> APIRouter:
             _ollama_library_cache["models"] = models
             _ollama_library_cache["fetched_at"] = now
             _ollama_library_cache["error"] = err
+        from src.desktop_setup import is_desktop_model_allowed
         return {
-            "models": _ollama_library_cache["models"],
+            "models": [m for m in _ollama_library_cache["models"] if is_desktop_model_allowed(m["name"])],
             "fetched_at": _ollama_library_cache["fetched_at"],
             "error": _ollama_library_cache["error"],
         }
@@ -4332,13 +4346,32 @@ def setup_cookbook_routes() -> APIRouter:
         event loop. Now the whole body runs in a worker thread via
         asyncio.to_thread so other requests stay responsive."""
         require_admin(request)
+
+        async def with_launcher_model(data):
+            probe = getattr(request.app.state, "launcher_model_status", None)
+            if not probe:
+                return data
+            model = await asyncio.to_thread(probe)
+            task = {
+                "session_id": "odysseus-launcher-model",
+                "type": "serve",
+                "model": model["model"],
+                "status": model["status"],
+                "phase": model["status"],
+                "remote": "local",
+                "launcher_managed": True,
+                "started_by_launcher": model["started_by_launcher"],
+                "base_url": model["base_url"],
+            }
+            return {**data, "tasks": [*data.get("tasks", []), task]}
+
         now = time.monotonic()
         cached = _tasks_status_cache.get("value")
         if cached is not None and now - float(_tasks_status_cache.get("ts") or 0) < 2.0:
-            return cached
+            return await with_launcher_model(cached)
         inflight = _tasks_status_inflight.get("task")
         if inflight and not inflight.done():
-            return await inflight
+            return await with_launcher_model(await inflight)
 
         async def _compute():
             data = await asyncio.to_thread(_cookbook_tasks_status_sync)
@@ -4348,7 +4381,7 @@ def setup_cookbook_routes() -> APIRouter:
         task = asyncio.create_task(_compute())
         _tasks_status_inflight["task"] = task
         try:
-            return await task
+            return await with_launcher_model(await task)
         finally:
             if _tasks_status_inflight.get("task") is task:
                 _tasks_status_inflight["task"] = None

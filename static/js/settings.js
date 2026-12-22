@@ -88,7 +88,7 @@ function _selectableEndpointModels(endpoint) {
 }
 
 function _endpointLabel(ep) {
-  return ep.name + (ep.online ? '' : ' (offline)');
+  return ep.name + (ep.status === 'unverified' ? ' (not verified)' : ep.online ? '' : ' (offline)');
 }
 
 function _fillEndpointSelect(selectEl, endpoints, selected, keepBlank) {
@@ -287,7 +287,7 @@ function _bindFallbackWidget(opts) {
       enabledEps().forEach(function(ep) {
         var o = document.createElement('option');
         o.value = ep.id;
-        o.textContent = ep.name + (ep.online ? '' : ' (offline)');
+        o.textContent = _endpointLabel(ep);
         epS.appendChild(o);
       });
       var first = enabledEps()[0];
@@ -399,6 +399,40 @@ async function initDefaultChat() {
     }
     refreshModels(settings.default_model || '');
   } catch (e) { console.warn('Failed to load default chat settings', e); }
+
+  try {
+    const response = await fetch('/api/desktop/setup', { credentials: 'same-origin' });
+    if (response.ok) {
+      const desktop = await response.json();
+      if (desktop.configured) {
+        epSel.disabled = true;
+        modelSel.disabled = true;
+        const options = el('set-desktop-model-options');
+        const autoStart = el('set-desktop-autostart');
+        options.hidden = false;
+        autoStart.parentElement.hidden = desktop.source !== 'local_file';
+        autoStart.checked = desktop.auto_start === true;
+        autoStart.addEventListener('change', async function() {
+          const previous = !autoStart.checked;
+          autoStart.disabled = true;
+          try {
+            const result = await fetch('/api/desktop/setup/auto-start', {
+              method: 'POST', credentials: 'same-origin',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ auto_start: autoStart.checked }),
+            });
+            if (!result.ok) throw new Error((await result.json()).detail || `HTTP ${result.status}`);
+            msg.textContent = 'Auto-start preference saved.';
+          } catch (error) {
+            autoStart.checked = previous;
+            msg.textContent = error.message;
+          } finally { autoStart.disabled = false; }
+        });
+      }
+    } else if (response.status !== 403 && response.status !== 404) {
+      console.warn('Failed to load desktop model settings:', response.status);
+    }
+  } catch (error) { console.warn('Failed to load desktop model settings:', error); }
 
   epSel.addEventListener('change', function() { refreshModels(''); saveDefault(); });
   modelSel.addEventListener('change', saveDefault);
@@ -785,7 +819,7 @@ var _searchProviderHints = {
 };
 var _searchNeedsKey = { brave: 1, google_pse: 1, tavily: 1, serper: 1 };
 var _searchLabels = {
-  searxng: 'SearXNG', duckduckgo: 'DuckDuckGo', brave: 'Brave Search',
+  searxng: 'SearXNG', duckduckgo: 'DDGS web search', brave: 'Brave Search',
   google_pse: 'Google PSE', tavily: 'Tavily', serper: 'Serper', disabled: 'Disabled',
 };
 var _searchKeyFields = {

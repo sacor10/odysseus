@@ -334,6 +334,8 @@ def setup_hwfit_routes():
             rank_kwargs.pop("target_context", None)
             rank_kwargs.pop("fit_only", None)
         results = rank_models(system, **rank_kwargs)
+        from src.desktop_setup import is_desktop_model_allowed
+        results = [m for m in results if is_desktop_model_allowed(str(m.get("name") or ""))]
         if official_only:
             results = [m for m in results if _is_official_model(m)]
         payload = {"system": system, "models": results}

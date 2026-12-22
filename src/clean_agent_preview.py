@@ -8,6 +8,7 @@ import io
 import json
 import logging
 import os
+import posixpath
 import re
 import sys
 import time
@@ -448,13 +449,18 @@ def drop_redundant_editor_noops(proposed):
 
 def semantic_repeat_scope(name, args):
     """Identify narrow repeated actions whose changing text hides one intent."""
+    def normalized_path(path):
+        if path == '/workspace' or path.startswith('/workspace/'):
+            return posixpath.normpath(path)
+        return os.path.normpath(path)
+
     tool = canonical(str(name or ''))
     if not isinstance(args, dict):
         return None
     if tool == 'write_file':
         raw_path = str(args.get('path') or '').strip()
         if raw_path:
-            return ('write_target', os.path.normpath(raw_path))
+            return ('write_target', normalized_path(raw_path))
     if tool == 'inspect_media':
         raw_path = str(args.get('path') or '').strip()
         suffix = os.path.splitext(raw_path.casefold())[1]
@@ -465,7 +471,7 @@ def semantic_repeat_scope(name, args):
             except (TypeError, ValueError):
                 max_dimension = 0
             return (
-                'still_image_inspection', os.path.normpath(raw_path), query, max_dimension,
+                'still_image_inspection', normalized_path(raw_path), query, max_dimension,
             )
     if tool == 'bash':
         command = str(args.get('command') or '')
@@ -1935,7 +1941,11 @@ def execution_targets_required_artifact(tool_name, arguments, required_artifacts
         arguments if isinstance(arguments, str)
         else json.dumps(arguments or {}, ensure_ascii=False)
     )
-    return any(str(path or '').rstrip('/') in serialized for path in required_artifacts)
+    for path in required_artifacts:
+        target = str(path or '').rstrip('/')
+        if target and (target in serialized or json.dumps(target, ensure_ascii=False)[1:-1] in serialized):
+            return True
+    return False
 
 
 def required_artifacts_have_content(required_artifacts):
@@ -5561,6 +5571,10 @@ async def stream_preview(*, endpoint_url, model, messages, headers, turn_contrac
     # Stream model text immediately. A canonical final event reconciles any
     # draft that completion/research checks subsequently replace.
     finalize_search_answer = broad_current_web_request(direct_user_text) or requested_web_source_links(direct_user_text)
+    desktop_current_news = (
+        os.getenv('ODYSSEUS_DESKTOP_LOCAL') == '1'
+        and broad_current_web_request(direct_user_text)
+    )
     usage_in = usage_out = 0
     intent_accounting = {}
     source_dependencies = ()
@@ -6144,6 +6158,7 @@ async def stream_preview(*, endpoint_url, model, messages, headers, turn_contrac
                                 and not progressive_thinking
                                 and not source_lookup_pending
                                 and not tool_call_requested
+                                and not desktop_current_news
                             ):
                                 text_event = {'delta': text}
                                 if replace_streamed_draft_on_finish and not streamed_round_text:
@@ -6194,7 +6209,7 @@ async def stream_preview(*, endpoint_url, model, messages, headers, turn_contrac
                     break
                 if progressive_thinking:
                     content = visible_content_after_qwen_thinking(content)
-                    if content and not prior_summary_answer and not source_lookup_pending:
+                    if content and not prior_summary_answer and not source_lookup_pending and not desktop_current_news:
                         yield event({'delta': content})
                         streamed_round_text = True
                 proposed = [pending[i] for i in sorted(pending)]
@@ -6291,6 +6306,15 @@ async def stream_preview(*, endpoint_url, model, messages, headers, turn_contrac
                     message['tool_calls'] = protocol_safe_tool_calls(proposed)
                 history.append(message)
                 if not proposed:
+                    if desktop_current_news and not discovered_web_sources and not retrieved_web_sources:
+                        content = (
+                            'I could not retrieve usable current news sources, so I cannot '
+                            'verify what is happening today. Please retry the search.'
+                        )
+                        history[-1]['content'] = content
+                        yield event({'type': 'final_response', 'content': content,
+                                     'render_owner': 'structured', 'replacement_scope': 'turn'})
+                        break
                     empty_artifact_target = (
                         repeated_off_contract_artifact_handoff_target(
                             artifact_write_phase=artifact_write_phase,

@@ -20,7 +20,7 @@ logger = logging.getLogger(__name__)
 PROVIDER_INFO = {
     "searxng":  ("SearXNG",           False, True),
     "brave":    ("Brave Search",      True,  False),
-    "duckduckgo": ("DuckDuckGo",      False, False),
+    "duckduckgo": ("DDGS web search",  False, False),
     "google_pse": ("Google PSE",      True,  False),
     "tavily":   ("Tavily",            True,  False),
     "serper":   ("Serper",            True,  False),
@@ -451,13 +451,17 @@ def _resolve_ddg_redirect(raw: str) -> str:
 
 
 def duckduckgo_search(query: str, count: Optional[int] = None, time_filter: Optional[str] = None) -> List[dict]:
-    """Search using DuckDuckGo via the duckduckgo-search library. No API key needed."""
+    """Search using DDGS metasearch, with DuckDuckGo HTML as a fallback."""
     count = count if count is not None else _get_result_count()
+    time_map = {"day": "d", "week": "w", "month": "m", "year": "y"}
     def _html_fallback() -> List[dict]:
         try:
+            params = {"q": query, "kp": _safesearch_for("duckduckgo_html")}
+            if time_filter in time_map:
+                params["df"] = time_map[time_filter]
             response = httpx.get(
                 "https://html.duckduckgo.com/html/",
-                params={"q": query, "kp": _safesearch_for("duckduckgo_html")},
+                params=params,
                 headers={"User-Agent": WEB_FETCH_USER_AGENT},
                 # This is a last-resort compatibility path when the declared
                 # optional ``ddgs`` dependency is absent. Keep it short so a
@@ -490,36 +494,39 @@ def duckduckgo_search(query: str, count: Optional[int] = None, time_filter: Opti
     try:
         from ddgs import DDGS
     except ImportError:
-        logger.warning("duckduckgo-search package not installed; using HTML fallback")
+        logger.warning("ddgs package not installed; using DuckDuckGo HTML fallback")
         return _html_fallback()
 
-    timelimit = None
-    if time_filter:
-        time_map = {"day": "d", "week": "w", "month": "m", "year": "y"}
-        timelimit = time_map.get(time_filter)
-
     try:
-        ddgs = DDGS()
+        import certifi
+        ddgs = DDGS(verify=certifi.where())
         raw = ddgs.text(
             query,
-            max_results=count,
-            timelimit=timelimit,
+            max_results=count * 2,
+            timelimit=time_map.get(time_filter),
             safesearch=_safesearch_for("duckduckgo_lib"),
         )
         results = []
         for item in raw:
+            if not isinstance(item, dict):
+                continue
             url = item.get("href", "")
-            if not url:
+            if not isinstance(url, str):
+                continue
+            parsed_url = urlparse(url)
+            if parsed_url.scheme not in {"http", "https"} or not parsed_url.hostname:
                 continue
             results.append({
                 "title": item.get("title", ""),
                 "url": url,
                 "snippet": item.get("body", ""),
             })
-        logger.info(f"DuckDuckGo search returned {len(results)} results")
+            if len(results) >= count:
+                break
+        logger.info(f"DDGS web search returned {len(results)} results")
         return results or _html_fallback()
     except Exception as e:
-        logger.warning(f"DuckDuckGo search failed: {e}")
+        logger.warning(f"DDGS web search failed: {e}")
         return _html_fallback()
 
 

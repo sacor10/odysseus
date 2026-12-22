@@ -34,6 +34,16 @@ _SAM_STATE: Dict[str, Any] = {}
 _GROUNDING_STATE: Dict[str, Any] = {}
 
 
+def _optional_model(env_name: str, default: str) -> str:
+    model = os.getenv(env_name, "").strip()
+    if os.getenv("ODYSSEUS_DESKTOP_LOCAL") == "1":
+        from src.desktop_setup import is_desktop_model_allowed
+
+        if not model or not is_desktop_model_allowed(model):
+            raise HTTPException(409, f"Select a supported model explicitly using {env_name} before using this feature.")
+    return model or default
+
+
 def _b64_to_pil_image(image_b64: str, *, mode: str = "RGBA"):
     if not image_b64:
         raise HTTPException(400, "Missing image")
@@ -57,7 +67,7 @@ def _pil_image_to_b64(img, *, fmt: str = "PNG") -> str:
 
 
 def _load_sam_backend():
-    model_id = os.getenv("ODYSSEUS_SAM_MODEL", "facebook/sam-vit-base")
+    model_id = _optional_model("ODYSSEUS_SAM_MODEL", "facebook/sam-vit-base")
     cached = _SAM_STATE.get(model_id)
     if cached:
         return cached
@@ -93,7 +103,7 @@ def _load_sam_backend():
 
 
 def _load_grounding_backend():
-    model_id = os.getenv("ODYSSEUS_GROUNDING_MODEL", "google/owlvit-base-patch32")
+    model_id = _optional_model("ODYSSEUS_GROUNDING_MODEL", "google/owlvit-base-patch32")
     cached = _GROUNDING_STATE.get(model_id)
     if cached:
         return cached

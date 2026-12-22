@@ -21,6 +21,7 @@ from core.database import SessionLocal, ModelEndpoint, Session as DbSession
 
 _featherless_search_cache: Dict[tuple, tuple[float, Dict[str, Any]]] = {}
 _featherless_search_cache_lock = threading.Lock()
+_launcher_endpoint_lock = threading.Lock()
 try:
     from core.log_safety import redact_url as _redact_url_for_log
 except ModuleNotFoundError:
@@ -1325,11 +1326,14 @@ def _normalize_model_ids(value):
         items = parsed if isinstance(parsed, list) else re.split(r"[,\n]", text)
     if not isinstance(items, list):
         return []
+    from src.desktop_setup import is_desktop_model_allowed
     out, seen = [], set()
     for item in items:
         if not isinstance(item, str):
             continue
         s = item.strip()
+        if not is_desktop_model_allowed(s):
+            continue
         if not s or s in seen:
             continue
         seen.add(s)
@@ -1919,12 +1923,13 @@ def setup_model_routes(model_discovery):
                 t0 = _time.time()
                 ping = _ping_endpoint(base, ep.api_key, timeout=1.5)
                 entry["latency_ms"] = round((_time.time() - t0) * 1000)
-                entry["status"] = "loading" if ping.get("loading") else ("online" if ping.get("reachable") or cached_count else "offline")
+                cached_implies_online = cached_count and entry["category"] != "local"
+                entry["status"] = "loading" if ping.get("loading") else ("online" if ping.get("reachable") or cached_implies_online else "offline")
                 entry["error"] = ping.get("error")
                 entry["model_count"] = cached_count or (len(ANTHROPIC_MODELS) if provider == "anthropic" else 0)
             except Exception as e:
                 entry["latency_ms"] = None
-                entry["status"] = "online" if cached_count else "offline"
+                entry["status"] = "online" if cached_count and entry["category"] != "local" else "offline"
                 entry["error"] = str(e)
                 entry["model_count"] = cached_count
             results.append(entry)
@@ -2099,6 +2104,9 @@ def setup_model_routes(model_discovery):
                 model_inventory_count = len(pinned) if is_featherless else len(_merge_model_ids(all_models, pinned))
                 picker_requires_pinning = _picker_requires_pinning(base, kind)
                 status = "online" if (all_models or visible or pinned or (is_featherless and r.is_enabled)) else ("empty" if r.is_enabled else "offline")
+                if (os.getenv("ODYSSEUS_DESKTOP_LOCAL") == "1"
+                        and _classify_endpoint(base, kind) == "local"):
+                    status = "unverified" if r.is_enabled else "offline"
                 results.append({
                     "id": r.id,
                     "name": r.name,
@@ -2111,7 +2119,7 @@ def setup_model_routes(model_discovery):
                     "picker_requires_pinning": picker_requires_pinning,
                     "pinned_models": pinned,
                     "hidden_count": len(hidden),
-                    "online": status != "offline",
+                    "online": status not in ("offline", "unverified"),
                     "status": status,
                     "ping_error": (ping or {}).get("error") if ping else None,
                     "model_type": getattr(r, "model_type", None) or "llm",
@@ -2151,6 +2159,7 @@ def setup_model_routes(model_discovery):
         # app's historical behaviour). Admins can pass `shared=false` to
         # scope a new endpoint to their own account only.
         shared: str = Form("true"),
+        set_default: bool = Form(True),
     ):
         require_admin(request)
         base_url = _normalize_base(base_url)
@@ -2365,7 +2374,7 @@ def setup_model_routes(model_discovery):
                 current_default_ep = db.query(ModelEndpoint).filter(
                     ModelEndpoint.id == current_default_id
                 ).first()
-            if _default_endpoint_needs_assignment(
+            if set_default and _default_endpoint_needs_assignment(
                 current_default_id,
                 enabled_ids,
                 current_default_endpoint=current_default_ep,
@@ -2397,6 +2406,64 @@ def setup_model_routes(model_discovery):
             "endpoint_kind": requested_kind,
             "category": _classify_endpoint(base_url, requested_kind),
         }
+
+    @router.post("/model-endpoints/connect-launcher")
+    def connect_launcher_model(request: Request):
+        """Register the verified desktop model for the current administrator."""
+        probe = getattr(request.app.state, "launcher_model_status", None)
+        if not probe:
+            return {"available": False}
+        from routes.shell_routes import _require_admin
+        _require_admin(request)
+        require_admin(request)
+        with _launcher_endpoint_lock:
+            model = probe()
+            if model["status"] != "ready":
+                raise HTTPException(503, "The launcher model is not ready")
+            base_url = model["base_url"]
+            from src.auth_helpers import get_current_user
+            owner = get_current_user(request) or None
+            db = SessionLocal()
+            try:
+                endpoints = (
+                    db.query(ModelEndpoint)
+                    .filter((ModelEndpoint.owner.is_(None)) | (ModelEndpoint.owner == owner))
+                    .all()
+                )
+                expected = urlparse(base_url)
+                matches = []
+                for endpoint in endpoints:
+                    try:
+                        candidate = urlparse(_normalize_base(endpoint.base_url))
+                        same_local_url = (
+                            candidate.scheme == expected.scheme
+                            and candidate.hostname in {"localhost", "127.0.0.1"}
+                            and expected.hostname in {"localhost", "127.0.0.1"}
+                            and candidate.port == expected.port
+                            and candidate.path.rstrip("/") == expected.path.rstrip("/")
+                        )
+                    except ValueError:
+                        continue
+                    if same_local_url and not endpoint.api_key and not endpoint.provider_auth_id:
+                        matches.append(endpoint)
+                if matches:
+                    endpoint = next((ep for ep in matches if ep.is_enabled), matches[0])
+                    if not endpoint.is_enabled:
+                        raise HTTPException(409, "The local model endpoint is disabled in Settings")
+                    if (endpoint.model_type or "llm") != "llm":
+                        raise HTTPException(409, "The local model endpoint is configured for a different model type")
+                    base_url = endpoint.base_url
+            finally:
+                db.close()
+            result = create_model_endpoint(
+                request=request, name="Local model", base_url=base_url,
+                api_key="", skip_probe="false", require_models="true",
+                model_type="llm", endpoint_kind="local", model_refresh_mode="",
+                model_refresh_interval="", model_refresh_timeout="",
+                supports_tools="", pinned_models="", container_local="true",
+                shared="false", set_default=not bool(getattr(request.app.state, "desktop_pending_setup", None)),
+            )
+            return {"available": True, **result}
 
     @router.post("/model-endpoints/test")
     def test_model_endpoint(
@@ -2430,6 +2497,9 @@ def setup_model_routes(model_discovery):
         configured_timeout = _parse_positive_int(model_refresh_timeout, minimum=1, maximum=60)
         probe_timeout = _explicit_model_list_timeout(base_url, requested_kind, configured_timeout)
         models = _probe_endpoint(base_url, api_key.strip() or None, timeout=probe_timeout)
+        if os.getenv("ODYSSEUS_DESKTOP_LOCAL") == "1":
+            from src.desktop_setup import is_desktop_model_allowed
+            models = [model for model in models if is_desktop_model_allowed(model)]
         ping = {"reachable": True, "error": None} if models else _ping_endpoint(base_url, api_key.strip() or None, timeout=min(probe_timeout, 10.0))
         is_online = bool(models) or bool(ping.get("reachable")) or (is_featherless and ping.get("reachable"))
         is_status = "online" if (models or (is_featherless and ping.get("reachable"))) else ("loading" if ping.get("loading") else ("empty" if ping.get("reachable") else "offline"))
@@ -2808,6 +2878,10 @@ def setup_model_routes(model_discovery):
         else:
             ep_id = settings.get("default_endpoint_id", "")
             model = settings.get("default_model", "")
+        explicit_desktop = os.getenv("ODYSSEUS_DESKTOP_LOCAL") == "1"
+        from src.desktop_setup import is_desktop_model_allowed
+        if explicit_desktop and (not ep_id or not model or not is_desktop_model_allowed(model)):
+            return {"endpoint_id": "", "endpoint_url": "", "model": "", "explicit_selection_required": True}
         db = SessionLocal()
         try:
             ep = None
@@ -2827,13 +2901,23 @@ def setup_model_routes(model_discovery):
             # no explicit default should not auto-open a pending chat using an
             # existing shared/admin endpoint. Shared endpoints remain visible
             # in the picker and still work when explicitly selected/saved.
-            if not ep:
+            if not ep and not explicit_desktop:
                 _last_q = db.query(ModelEndpoint).filter(ModelEndpoint.is_enabled == True)
                 if _user and not _is_admin:
                     _last_q = owner_filter(_last_q, ModelEndpoint, _user, include_shared=False)
                 ep = _last_q.first()
             if not ep:
-                return {"endpoint_id": "", "endpoint_url": "", "model": ""}
+                result = {"endpoint_id": "", "endpoint_url": "", "model": ""}
+                if explicit_desktop:
+                    result["explicit_selection_required"] = True
+                return result
+            if explicit_desktop:
+                visible = _visible_models(
+                    getattr(ep, "cached_models", None), getattr(ep, "hidden_models", None),
+                    getattr(ep, "pinned_models", None),
+                )
+                if model not in visible:
+                    return {"endpoint_id": "", "endpoint_url": "", "model": "", "explicit_selection_required": True}
             base = _normalize_base(ep.base_url)
             chat_url = build_chat_url(base)
             if not model and (getattr(ep, "cached_models", None) or getattr(ep, "pinned_models", None)):
@@ -2843,7 +2927,10 @@ def setup_model_routes(model_discovery):
                         model = visible[0]
                 except Exception:
                     pass
-            return {"endpoint_id": ep.id, "endpoint_url": chat_url, "model": model}
+            result = {"endpoint_id": ep.id, "endpoint_url": chat_url, "model": model}
+            if explicit_desktop:
+                result["explicit_selection_required"] = True
+            return result
         finally:
             db.close()
 

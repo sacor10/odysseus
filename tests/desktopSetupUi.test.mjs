@@ -1,0 +1,209 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { chromium } from 'playwright';
+
+const edge = 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe';
+const executablePath = process.env.ODYSSEUS_TEST_BROWSER || (fs.existsSync(edge) ? edge : undefined);
+const html = fs.readFileSync(new URL('../static/desktop-setup.html', import.meta.url), 'utf8');
+const script = fs.readFileSync(new URL('../static/js/desktop-setup.js', import.meta.url), 'utf8');
+
+async function setup(t, onTest, options = {}) {
+  const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const setupStatus = options.setupStatus || { runtime_installed: false };
+  await page.route('http://odysseus.test/**', async route => {
+    const url = new URL(route.request().url());
+    if (url.pathname === '/') return route.fulfill({ contentType: 'text/html', body: html });
+    if (url.pathname === '/static/js/desktop-setup.js') return route.fulfill({ contentType: 'text/javascript', body: script });
+    if (options.routes && options.routes[url.pathname]) return options.routes[url.pathname](route, url);
+    if (url.pathname === '/api/desktop/setup') return route.fulfill({ json: setupStatus });
+    if (url.pathname === '/api/model-endpoints/test') return onTest(route);
+    return route.fulfill({ status: 404, body: 'Unexpected request' });
+  });
+  await page.goto('http://odysseus.test/');
+  if (options.initialSource !== null) {
+    await page.locator('#source').selectOption(options.initialSource || 'local_server');
+    if ((options.initialSource || 'local_server') === 'local_server') {
+      await page.locator('#endpoint-url').fill('http://127.0.0.1:8000/v1');
+    }
+  }
+  return page;
+}
+
+test('changing server details clears the previously tested model', async t => {
+  const page = await setup(t, route => route.fulfill({ json: { models: ['chosen-model'] } }));
+  await page.locator('#test-endpoint').click();
+  await page.locator('#endpoint-model').selectOption('chosen-model');
+  assert.equal(await page.locator('#start-endpoint').isEnabled(), true);
+  await page.locator('#endpoint-url').fill('http://127.0.0.1:9000/v1');
+  assert.equal(await page.locator('#start-endpoint').isDisabled(), true);
+  assert.equal(await page.locator('#endpoint-model').inputValue(), '');
+});
+
+test('an old connection response cannot enable a changed endpoint', async t => {
+  let release;
+  const pending = new Promise(resolve => { release = resolve; });
+  const page = await setup(t, async route => {
+    await pending;
+    await route.fulfill({ json: { models: ['old-server-model'] } });
+  });
+  await page.locator('#test-endpoint').click();
+  await page.locator('#endpoint-key').fill('changed');
+  release();
+  await page.getByText('The server details changed. Test the connection again.').waitFor();
+  assert.equal(await page.locator('#start-endpoint').isDisabled(), true);
+  assert.equal(await page.locator('#endpoint-model').inputValue(), '');
+});
+
+test('endpoint model list filters Qwen, QwQ, and QvQ names', async t => {
+  const page = await setup(t, route => route.fulfill({
+    json: { models: ['Qwen/Qwen2.5-7B', 'owner/QwQ-32B', 'owner/QvQ-72B', 'mistral-local'] },
+  }));
+  await page.locator('#test-endpoint').click();
+  await page.waitForFunction(() => !document.querySelector('#endpoint-model').disabled);
+  const options = await page.locator('#endpoint-model option').allTextContents();
+  assert.deepEqual(options, ['Choose a model', 'mistral-local']);
+});
+
+test('cloud path rejects non-HTTPS URLs before network call and accepts HTTPS URLs', async t => {
+  let calls = 0;
+  const page = await setup(
+    t,
+    route => {
+      calls++;
+      return route.fulfill({ json: { models: ['cloud-model'] } });
+    },
+    { initialSource: 'cloud' },
+  );
+  await page.locator('#endpoint-url').fill('http://provider.example/v1');
+  await page.locator('#test-endpoint').click();
+  await page.getByText('Cloud provider URLs must use HTTPS.').waitFor();
+  assert.equal(calls, 0);
+
+  await page.locator('#endpoint-url').fill('https://provider.example/v1');
+  await page.locator('#test-endpoint').click();
+  await page.waitForFunction(() => !document.querySelector('#endpoint-model').disabled);
+  assert.equal(calls, 1);
+});
+
+test('download path shows license, size, destination, hardware fit, and requires consent', async t => {
+  let downloads = 0;
+  const page = await setup(
+    t,
+    route => route.fulfill({ status: 404 }),
+    {
+      initialSource: 'download',
+      setupStatus: {
+        runtime_installed: false,
+        installed_runtimes: [],
+        recommended_runtime: 'vulkan',
+        models_dir: 'C:\\Users\\Test\\.odysseus\\models',
+        hardware: {
+          ram_gb: 32,
+          gpu_detected: true,
+          gpu_name: 'Test GPU',
+          gpu_vram_gb: 16,
+          free_disk_gb: 200,
+        },
+      },
+      routes: {
+        '/api/desktop/setup/model-info': route => route.fulfill({
+          json: {
+            repository: 'owner/sample-gguf',
+            revision: 'rev123',
+            license: 'apache-2.0',
+            files: [{ name: 'sample.gguf', size: 8 * 1024 ** 3, sha256: 'a'.repeat(64) }],
+          },
+        }),
+        '/api/desktop/setup/download': route => {
+          downloads++;
+          return route.fulfill({ json: { path: 'C:\\Users\\Test\\.odysseus\\models\\owner--sample-gguf\\sample.gguf' } });
+        },
+      },
+    },
+  );
+  assert.match(await page.locator('#hardware-summary').innerText(), /Test GPU/);
+  assert.match(await page.locator('#download-destination').innerText(), /C:\\Users\\Test\\\.odysseus\\models/);
+  await page.locator('#repository').fill('owner/sample-gguf');
+  await page.locator('#inspect-model').click();
+  await page.waitForFunction(() => !document.querySelector('#download-file').disabled);
+  assert.match(await page.locator('#model-info').innerText(), /apache-2\.0/);
+  const optionText = await page.locator('#download-file option').nth(1).innerText();
+  assert.match(optionText, /8\.00 GiB/);
+  assert.match(optionText, /fits VRAM estimate/);
+
+  await page.locator('#download-file').selectOption('sample.gguf');
+  await page.locator('#download-model').click();
+  await page.getByText('Approve the model download first.').waitFor();
+  assert.equal(downloads, 0);
+
+  await page.locator('#download-consent').check();
+  await page.locator('#download-model').click();
+  await page.waitForFunction(() =>
+    document.querySelector('#model-path').value.endsWith('sample.gguf'),
+  );
+  assert.equal(downloads, 1);
+});
+
+test('runtime selector defaults to recommended, resets consent on switch, and installs Vulkan', async t => {
+  const bodies = [];
+  let installed = false;
+  const page = await setup(
+    t,
+    route => route.fulfill({ status: 404 }),
+    {
+      initialSource: 'local_file',
+      setupStatus: {
+        runtime_installed: false,
+        installed_runtimes: [],
+        recommended_runtime: 'vulkan',
+      },
+      routes: {
+        '/api/desktop/setup': route => route.fulfill({
+          json: {
+            runtime_installed: installed,
+            installed_runtimes: installed ? ['vulkan'] : [],
+            recommended_runtime: 'vulkan',
+          },
+        }),
+        '/api/desktop/setup/runtime': route => {
+          bodies.push(route.request().postDataJSON());
+          installed = true;
+          return route.fulfill({ json: { installed: true, variant: 'vulkan', path: 'llama-server.exe' } });
+        },
+      },
+    },
+  );
+  assert.equal(await page.locator('#runtime-variant').inputValue(), 'vulkan');
+  assert.equal(await page.locator('#runtime-consent').isChecked(), false);
+  await page.locator('#runtime-consent').check();
+  await page.locator('#runtime-variant').selectOption('cpu');
+  assert.equal(await page.locator('#runtime-consent').isChecked(), false);
+  assert.match(await page.locator('#runtime-consent-label').innerText(), /CPU runtime/);
+
+  await page.locator('#runtime-variant').selectOption('vulkan');
+  assert.match(await page.locator('#runtime-consent-label').innerText(), /Vulkan GPU runtime/);
+  await page.locator('#install-runtime').click();
+  await page.getByText('Approve the runtime download before installing it.').waitFor();
+  assert.equal(bodies.length, 0);
+
+  await page.locator('#runtime-consent').check();
+  await page.locator('#install-runtime').click();
+  await page.getByText('The managed Vulkan GPU runtime is installed.').waitFor();
+  assert.deepEqual(bodies, [{ consent: true, variant: 'vulkan' }]);
+});
+
+test('cancel button aborts an in-flight endpoint test without saving or locking UI', async t => {
+  const page = await setup(t, async route => {
+    await new Promise(resolve => setTimeout(resolve, 15000));
+    await route.fulfill({ json: { models: ['late-model'] } }).catch(() => {});
+  });
+  await page.locator('#test-endpoint').click();
+  await page.locator('#cancel-action').waitFor({ state: 'visible' });
+  await page.locator('#cancel-action').click();
+  await page.getByText('Cancelled. No model was saved.').waitFor();
+  assert.equal(await page.locator('#cancel-action').isVisible(), false);
+  assert.equal(await page.locator('#start-endpoint').isDisabled(), true);
+});

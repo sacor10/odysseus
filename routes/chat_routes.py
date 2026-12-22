@@ -4,6 +4,7 @@ import asyncio
 import json
 import os
 import re
+import sys
 import time
 import logging
 import re as _re
@@ -97,7 +98,7 @@ from src.tool_execution import AgentExecutionBridge, bind_execution_bridge
 from src.agent_runtime.authority import is_internal_tool_request, request_authority_for_http
 from src.agent_runtime.runtime_selection import uses_compact_preview_runtime
 from src.turn_contract import (
-    FAMILY_TOOLS, bind_turn_contract, preserve_bound_editor_selected_tools,
+    FAMILY_TOOLS, bind_turn_contract, broad_web_briefing_request, preserve_bound_editor_selected_tools,
     requested_capabilities, resolve_turn_contract,
     requests_independent_web_source, requires_external_web_verification,
     selected_tools_for_request,
@@ -861,6 +862,204 @@ async def _stream_agent_with_execution_bridge(bridge, *args, **kwargs):
                 yield chunk
 
 
+async def _guard_desktop_news_stream(stream, *, enabled):
+    if not enabled:
+        async for chunk in stream:
+            yield chunk
+        return
+
+    pending = []
+    pending_sources = []
+    sources_seen = False
+    source_urls = set()
+    has_evidence = False
+    awaiting_user = False
+    failed = False
+    finalized = False
+    refusal = (
+        "I could not retrieve usable current news sources, so I cannot verify "
+        "what is happening today. Please retry the search."
+    )
+    unsupported_answer = (
+        "I retrieved search results, but could not produce an answer with "
+        "verified source links. Please retry the search."
+    )
+
+    def valid_source(item):
+        if not isinstance(item, dict):
+            return False
+        try:
+            parsed = urlparse(str(item.get("url") or ""))
+            return parsed.scheme in {"http", "https"} and bool(parsed.hostname)
+        except ValueError:
+            return False
+
+    def urls(text):
+        return {
+            match.rstrip(".,;")
+            for match in re.findall(r'https?://[^\s<>\]")]+', str(text or ""))
+        }
+
+    async for chunk in stream:
+        if chunk.startswith("event: error"):
+            failed = True
+            yield chunk
+            continue
+        if not chunk.startswith("data: ") or chunk.startswith("data: [DONE]"):
+            data = None
+        else:
+            try:
+                data = json.loads(chunk[6:])
+            except json.JSONDecodeError:
+                yield chunk
+                continue
+        if isinstance(data, dict):
+            event_type = data.get("type")
+            if event_type == "web_sources":
+                sources = data.get("data")
+                sources_seen = isinstance(sources, list) and any(map(valid_source, sources))
+                if not has_evidence:
+                    pending_sources.append(chunk)
+                    continue
+                if isinstance(sources, list):
+                    source_urls.update(
+                        str(source["url"]) for source in sources if valid_source(source)
+                    )
+            elif event_type == "tool_output" and data.get("tool") == "web_search":
+                has_evidence |= (
+                    data.get("exit_code") == 0
+                    and not data.get("error")
+                    and not data.get("blocked")
+                    and data.get("execution_attempted") is not False
+                    and data.get("evidence_status") != "empty"
+                    and (data.get("evidence_status") == "available" or sources_seen)
+                    and (sources_seen or bool(re.search(r"https?://[^\s<>]+", str(data.get("output") or ""))))
+                )
+                if has_evidence:
+                    for item in pending_sources:
+                        source_event = json.loads(item[6:])
+                        source_data = source_event.get("data")
+                        if isinstance(source_data, list):
+                            source_urls.update(
+                                str(source["url"])
+                                for source in source_data if valid_source(source)
+                            )
+                        yield item
+                    pending_sources.clear()
+                    source_urls.update(urls(data.get("output")))
+            if not finalized and (
+                (data.get("delta") and not data.get("thinking"))
+                or event_type == "final_response"
+            ):
+                pending.append(chunk)
+                continue
+            if event_type == "ask_user" and not finalized:
+                awaiting_user = True
+                for item in pending:
+                    yield item
+                pending.clear()
+            if event_type == "metrics" and data.get("teacher") is True and not finalized:
+                metadata = dict(data.get("data") or {})
+                metadata["round_texts"] = []
+                yield "data: " + json.dumps({**data, "data": metadata}) + "\n\n"
+                continue
+            terminal = event_type in {"metrics", "agent_terminal"}
+        else:
+            terminal = chunk.startswith("data: [DONE]")
+
+        if terminal and not finalized:
+            if awaiting_user:
+                for item in pending:
+                    yield item
+            elif not failed and (not isinstance(data, dict) or data.get("type") != "agent_terminal"):
+                replacement = refusal
+                if has_evidence:
+                    state = _AgentRenderState()
+                    for item in pending:
+                        state.consume(json.loads(item[6:]))
+                    answer_urls = urls(state.content)
+                    replacement = (
+                        state.content
+                        if answer_urls and answer_urls <= source_urls
+                        else unsupported_answer
+                    )
+                yield "data: " + json.dumps({
+                    "type": "final_response", "content": replacement,
+                    "render_owner": "structured", "replacement_scope": "turn",
+                }) + "\n\n"
+                if isinstance(data, dict) and data.get("type") == "metrics":
+                    metadata = dict(data.get("data") or {})
+                    metadata["round_texts"] = [replacement]
+                    data = {**data, "data": metadata}
+                    chunk = "data: " + json.dumps(data) + "\n\n"
+            pending.clear()
+            finalized = True
+        yield chunk
+
+
+async def _guard_desktop_executable_stream(stream, *, answer):
+    if not answer:
+        async for chunk in stream:
+            yield chunk
+        return
+
+    pending = []
+    awaiting_user = False
+    failed = False
+    finalized = False
+    async for chunk in stream:
+        if chunk.startswith("event: error"):
+            failed = True
+            pending.clear()
+            yield chunk
+            continue
+        data = None
+        if chunk.startswith("data: ") and not chunk.startswith("data: [DONE]"):
+            try:
+                data = json.loads(chunk[6:])
+            except json.JSONDecodeError:
+                yield chunk
+                continue
+        if isinstance(data, dict):
+            event_type = data.get("type")
+            if not finalized and not awaiting_user and (
+                (data.get("delta") and not data.get("thinking"))
+                or event_type == "final_response"
+            ):
+                pending.append(chunk)
+                continue
+            if event_type == "ask_user" and not finalized:
+                awaiting_user = True
+                for item in pending:
+                    yield item
+                pending.clear()
+            if event_type == "metrics" and data.get("teacher") is True and not finalized and not awaiting_user:
+                metadata = dict(data.get("data") or {})
+                metadata["round_texts"] = []
+                yield "data: " + json.dumps({**data, "data": metadata}) + "\n\n"
+                continue
+            terminal = event_type in {"metrics", "agent_terminal"}
+        else:
+            terminal = chunk.startswith("data: [DONE]")
+
+        if terminal and not finalized and not awaiting_user:
+            completed = not failed and pending and (
+                not isinstance(data, dict) or data.get("type") != "agent_terminal"
+            )
+            if completed:
+                yield "data: " + json.dumps({
+                    "type": "final_response", "content": answer,
+                    "render_owner": "structured", "replacement_scope": "turn",
+                }) + "\n\n"
+            if isinstance(data, dict) and data.get("type") == "metrics":
+                metadata = dict(data.get("data") or {})
+                metadata["round_texts"] = [answer] if completed else []
+                chunk = "data: " + json.dumps({**data, "data": metadata}) + "\n\n"
+            pending.clear()
+            finalized = True
+        yield chunk
+
+
 def _should_detach_chat_stream(
     *,
     compare_mode: bool,
@@ -911,6 +1110,43 @@ def _post_response_extraction_allowed(
         and not tool_approval_continuation
         and context.get("unattended_mode") is not True
     )
+
+
+def _desktop_executable_context(message: str, candidates: list) -> Dict[str, str] | None:
+    if os.getenv("ODYSSEUS_DESKTOP_LOCAL") != "1" or not getattr(sys, "frozen", False):
+        return None
+    text = message.casefold()
+    if not (re.search(r"\b(location|where|path|file)\b", text)
+            and re.search(r"\b(odysseus|your)\b", text)
+            and re.search(r"\b(executable|exe|install(?:ation)?)\b", text)):
+        return None
+    if not candidates or any(
+        urlparse(candidate[0]).hostname not in {"127.0.0.1", "::1", "localhost"}
+        for candidate in candidates
+    ):
+        return None
+    return {
+        "role": "system",
+        "content": (
+            "The verified path of the currently running Odysseus executable is: "
+            f"{sys.executable}\nAnswer the user's question with this exact path. "
+            "Do not invent a different location."
+        ),
+    }
+
+
+def _desktop_executable_answer(message: str, candidates: list) -> str | None:
+    if not _desktop_executable_context(message, candidates):
+        return None
+    if not re.fullmatch(
+        r"\s*(?:(?:what is|what's)\s+(?:the\s+)?(?:full\s+)?"
+        r"(?:(?:file|installation)\s+)?(?:location|path)\s+of|where is)\s+"
+        r"(?:(?:your|the)\s+)?(?:odysseus\s+)?(?:executable|exe)"
+        r"(?:\s+(?:on this computer|located))?[?.!]*\s*",
+        message, re.IGNORECASE,
+    ):
+        return None
+    return f"The running Odysseus executable is: {sys.executable}"
 
 
 def _client_runtime_context_system_message(
@@ -4028,6 +4264,11 @@ def setup_chat_routes(
                 owner=_user,
                 policy=_foreground_policy,
             )
+            executable_answer = None
+            executable_context = _desktop_executable_context(message, _foreground_candidates)
+            if executable_context:
+                executable_answer = _desktop_executable_answer(message, _foreground_candidates)
+                messages.insert(0, executable_context)
             _foreground_route_descriptors = build_foreground_route_descriptors(
                 sess.endpoint_url,
                 sess.model,
@@ -4225,6 +4466,11 @@ def setup_chat_routes(
                                             continue
                                         thinking_response += data["delta"]
                                     else:
+                                        if executable_answer:
+                                            if full_response:
+                                                continue
+                                            data["delta"] = executable_answer
+                                            chunk = f"data: {json.dumps(data)}\n\n"
                                         full_response += data["delta"]
                                         _stream_set(session, partial=full_response)
                                     yield chunk
@@ -4608,7 +4854,7 @@ def setup_chat_routes(
                     if _turn_contract is not None:
                         _forced_tools = set(_turn_contract.offered)
 
-                    async for chunk in _stream_agent_with_execution_bridge(
+                    async for chunk in _guard_desktop_executable_stream(_guard_desktop_news_stream(_stream_agent_with_execution_bridge(
                         _external_execution_bridge(client_runtime_context),
                         sess.endpoint_url,
                         sess.model,
@@ -4656,7 +4902,10 @@ def setup_chat_routes(
                         context_resolution=(
                             _compact_context_resolution if _clean_v3_preview else None
                         ),
-                    ):
+                    ), enabled=(
+                        os.getenv("ODYSSEUS_DESKTOP_LOCAL") == "1"
+                        and broad_web_briefing_request(message)
+                    )), answer=executable_answer):
                         if chunk.startswith("data: ") and not chunk.startswith("data: [DONE]"):
                             try:
                                 data = _render_state.consume(json.loads(chunk[6:]))

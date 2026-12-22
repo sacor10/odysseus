@@ -75,6 +75,11 @@ class TTSService:
             kokoro = self._get_kokoro()
             return kokoro is not None and kokoro.available
         if isinstance(provider, str) and provider.startswith("endpoint:"):
+            from src.desktop_setup import desktop_explicit_model_selected
+
+            if not desktop_explicit_model_selected("ODYSSEUS_TTS_MODEL", settings["tts_model"]):
+                logger.warning("Select a supported speech model explicitly before using the endpoint.")
+                return False
             return True  # assume reachable; errors surface at synthesis time
         return False
 
@@ -152,6 +157,11 @@ class TTSService:
     # ── Kokoro (local) ──
 
     def _get_kokoro(self):
+        from src.desktop_setup import desktop_explicit_model_selected
+
+        if not desktop_explicit_model_selected("ODYSSEUS_TTS_MODEL", "hexgrad/Kokoro-82M"):
+            logger.warning("Select hexgrad/Kokoro-82M explicitly before using local speech synthesis.")
+            return None
         if self._kokoro is None:
             self._kokoro = _KokoroPipeline()
         return self._kokoro
@@ -207,6 +217,13 @@ class TTSService:
 
         if provider in ("disabled", "browser"):
             return None
+
+        if provider.startswith("endpoint:"):
+            from src.desktop_setup import desktop_explicit_model_selected
+
+            if not desktop_explicit_model_selected("ODYSSEUS_TTS_MODEL", model):
+                logger.warning("Select a supported speech model explicitly before using the endpoint.")
+                return None
 
         if len(text) > 5000:
             text = text[:5000]
@@ -301,7 +318,10 @@ class _KokoroPipeline:
 
             self.device = torch.device("cuda:0")
             with torch.cuda.device(0):
-                self.pipeline = KPipeline(lang_code="a")
+                if os.getenv("ODYSSEUS_DESKTOP_LOCAL") == "1":
+                    self.pipeline = KPipeline(lang_code="a", repo_id="hexgrad/Kokoro-82M")
+                else:
+                    self.pipeline = KPipeline(lang_code="a")
                 if hasattr(self.pipeline, "model"):
                     self.pipeline.model = self.pipeline.model.to(self.device)
             self.available = True

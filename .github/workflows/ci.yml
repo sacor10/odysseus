@@ -15,6 +15,64 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  windows-desktop:
+    name: Windows desktop contracts
+    runs-on: windows-latest
+    env:
+      ODYSSEUS_DATA_DIR: ${{ runner.temp }}\odysseus-desktop-ci
+      APP_PORT: "17029"
+      AUTH_ENABLED: "true"
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97  # v7.0.0
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020  # v7.0.0
+        with:
+          node-version: "22.23.4"
+      - name: Install test dependencies
+        run: |
+          python -m pip install --require-hashes --only-binary=:all: --no-deps -r requirements-bootstrap.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m pip install --require-hashes --only-binary=:all: --no-deps -r requirements-windows-lock.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m pip check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Test setup, runtime, routing and local boundary
+        run: python -m pytest tests\test_desktop_download.py tests\test_desktop_setup.py tests\test_desktop_setup_routes.py tests\test_desktop_local_boundary.py tests\test_desktop_notification_logs.py tests\test_windows_runtime.py tests\test_windows_installer.py tests\test_windows_uninstaller.py tests\test_windows_bootstrap_lock.py tests\test_launcher.py tests\test_model_routes.py tests\test_builtin_mcp_bg_tasks.py tests\test_desktop_chat_context.py -q
+      - name: Test model and settings defaults
+        run: |
+          python -m pytest tests\test_model_defaults.py -q
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m pytest tests\test_retired_settings_interfaces.py -q
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Test embedding model selection
+        run: python -m pytest tests\test_embeddings_client.py tests\test_embeddings_thread_limit.py tests\test_embedding_cache_confinement.py -q
+      - name: Test optional model consent
+        run: python -m pytest tests\test_speech_service_toggles.py tests\test_gallery_model_input_device.py tests\test_inspect_media_tool.py -k desktop -q
+      - name: Test compact agent on Windows
+        run: python -m pytest tests\test_clean_agent_preview.py -q
+      - name: Test packaged first-run stream parser
+        run: |
+          node --check scripts\test-windows-first-run.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node --test tests\firstRunSse.test.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Test desktop setup UI
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node --test tests\desktopSetupUi.test.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Compile installer with a test payload
+        run: |
+          $payload = (Get-Command python).Source
+          powershell -NoProfile -ExecutionPolicy Bypass -File .\build-windows-installer.ps1 -PortableExecutable $payload -OutputPath "$env:RUNNER_TEMP\OdysseusSetup.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
   focused-test-guidance:
     name: Focused test guidance (report-only)
     if: github.event_name == 'pull_request'

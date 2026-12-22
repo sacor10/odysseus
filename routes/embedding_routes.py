@@ -10,6 +10,7 @@ from fastapi import APIRouter, HTTPException, Form, Depends
 from core.constants import EMBEDDING_ENDPOINT_FILE, FASTEMBED_CACHE_DIR
 from core.middleware import require_admin
 from src.runtime_paths import get_app_root
+from src.desktop_setup import is_desktop_model_allowed, is_desktop_model_entry_allowed
 
 logger = logging.getLogger(__name__)
 
@@ -77,7 +78,9 @@ def _is_downloaded(hf_source: str) -> bool:
 
 def _active_model() -> str:
     """Get the currently configured fastembed model name."""
-    return os.environ.get("FASTEMBED_MODEL", "sentence-transformers/all-MiniLM-L6-v2")
+    default = "" if os.getenv("ODYSSEUS_DESKTOP_LOCAL") == "1" else "sentence-transformers/all-MiniLM-L6-v2"
+    model = os.environ.get("FASTEMBED_MODEL", default)
+    return model if is_desktop_model_allowed(model) else ""
 
 
 def _dir_size_mb(path: str) -> float:
@@ -125,7 +128,10 @@ def setup_embedding_routes():
         result = []
 
         for m in catalog:
-            hf_src = m.get("sources", {}).get("hf", "")
+            sources = m.get("sources") or {}
+            hf_src = sources.get("hf") or ""
+            if not is_desktop_model_entry_allowed(m["model"], sources):
+                continue
             downloaded = _is_downloaded(hf_src) if hf_src else False
 
             cached_size = None
@@ -164,7 +170,10 @@ def setup_embedding_routes():
         if model_name not in catalog:
             raise HTTPException(404, f"Unknown model: {model_name}")
 
-        hf_src = catalog[model_name].get("sources", {}).get("hf", "")
+        sources = catalog[model_name].get("sources") or {}
+        hf_src = sources.get("hf") or ""
+        if not is_desktop_model_entry_allowed(model_name, sources):
+            raise HTTPException(400, "This model is not supported.")
         if hf_src and _is_downloaded(hf_src):
             return {"status": "already_downloaded", "model": model_name}
 
@@ -256,8 +265,11 @@ def setup_embedding_routes():
     def set_endpoint(url: str = Form(...), model: str = Form(""), api_key: str = Form("")):
         """Save a custom embedding endpoint URL."""
         url = url.strip()
+        model = model.strip()
         if not url:
             raise HTTPException(400, "URL is required")
+        if os.getenv("ODYSSEUS_DESKTOP_LOCAL") == "1" and (not model or not is_desktop_model_allowed(model)):
+            raise HTTPException(400, "Select a supported embedding model.")
 
         # SSRF hardening: validate the user-supplied URL before any outbound
         # request. Local-first means loopback/LAN endpoints are allowed by

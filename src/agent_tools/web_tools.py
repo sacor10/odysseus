@@ -384,7 +384,11 @@ class WebSearchTool:
             except Exception:
                 pass
             return {
-                "error": f"web_search timed out after 30s: {query[:200]}",
+                "error": (
+                    f"web_search timed out after 30s: {query[:200]}. "
+                    "This does not establish that no events or results exist; "
+                    "tell the user the search could not verify the answer."
+                ),
                 "exit_code": 1,
             }
         except Exception as e:
@@ -432,8 +436,13 @@ class WebSearchTool:
         # Compact the complete report before the transport cap. Otherwise
         # repeated summaries from early sources permanently erase later pages.
         from src.search_passages import bounded_search_observation
-        text = bounded_search_observation(text, MAX_OUTPUT_CHARS)
-        output = text[:MAX_OUTPUT_CHARS] if len(text) > MAX_OUTPUT_CHARS else text
+        warning = (
+                "\n\nNo usable search evidence was retrieved. This does not establish "
+                "that no events or results exist; tell the user the search could not "
+                "verify the answer."
+        ) if not sources else ""
+        text = bounded_search_observation(text, MAX_OUTPUT_CHARS - len(warning))
+        output = text[:MAX_OUTPUT_CHARS - len(warning)] + warning
         if sources:
             output += "\n\n<!-- SOURCES:" + json.dumps(sources) + " -->"
         return {"output": output, "exit_code": 0,

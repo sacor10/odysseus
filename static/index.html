@@ -1603,6 +1603,10 @@
                 <select id="set-defaultModelSelect" class="settings-select"></select>
               </div>
               <div id="set-defaultChatMsg" style="font-size:11px;color:color-mix(in srgb, var(--fg) 45%, transparent);"></div>
+              <div id="set-desktop-model-options" hidden>
+                <label><input id="set-desktop-autostart" type="checkbox"> Start the selected local model when Odysseus starts</label>
+                <p><a href="/desktop-setup">Change model in desktop setup</a></p>
+              </div>
             </div>
           </div>
           <div class="admin-card">
@@ -1791,7 +1795,7 @@
                 </div>
                 <select id="set-searchProvider" class="settings-select" style="display:none;">
                   <option value="searxng" data-search-logo="searxng">SearXNG (self-hosted)</option>
-                  <option value="duckduckgo" data-search-logo="duckduckgo">DuckDuckGo (free, no key)</option>
+                  <option value="duckduckgo" data-search-logo="duckduckgo">DDGS web search (multiple engines, free)</option>
                   <option value="brave" data-search-logo="brave">Brave Search</option>
                   <option value="google_pse" data-search-logo="google_pse">Google PSE</option>
                   <option value="tavily" data-search-logo="tavily">Tavily</option>
@@ -1852,7 +1856,7 @@
                 <select id="set-researchSearch" class="settings-select" style="width:358.5px;flex:0 0 auto;max-width:calc(100% - 24px);">
                   <option value="" data-search-logo="">Same as web search</option>
                   <option value="searxng" data-search-logo="searxng">SearXNG</option>
-                  <option value="duckduckgo" data-search-logo="duckduckgo">DuckDuckGo</option>
+                  <option value="duckduckgo" data-search-logo="duckduckgo">DDGS web search (multiple engines)</option>
                   <option value="tavily" data-search-logo="tavily">Tavily</option>
                   <option value="brave" data-search-logo="brave">Brave</option>
                   <option value="google" data-search-logo="google_pse">Google</option>

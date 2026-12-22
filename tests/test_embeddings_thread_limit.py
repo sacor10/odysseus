@@ -11,6 +11,10 @@ def _install_fastembed(monkeypatch):
     module = types.ModuleType("fastembed")
 
     class TextEmbedding:
+        @staticmethod
+        def list_supported_models():
+            return [{"model": "test-model", "sources": {"hf": "org/test-model"}}]
+
         def __init__(self, **kwargs):
             calls.append(kwargs)
 
@@ -49,3 +53,31 @@ def test_fastembed_threads_rejects_invalid_values(monkeypatch, tmp_path, value):
 
     with pytest.raises(ValueError, match="FASTEMBED_THREADS"):
         embeddings.FastEmbedClient(model="test-model")
+
+
+def test_desktop_fastembed_requires_explicit_supported_choice(monkeypatch, tmp_path):
+    calls = _install_fastembed(monkeypatch)
+    monkeypatch.setenv("ODYSSEUS_DESKTOP_LOCAL", "1")
+    monkeypatch.delenv("FASTEMBED_MODEL", raising=False)
+    monkeypatch.setattr(embeddings, "FASTEMBED_CACHE_DIR", str(tmp_path))
+
+    with pytest.raises(RuntimeError, match="explicitly selected"):
+        embeddings.FastEmbedClient()
+    monkeypatch.setenv("FASTEMBED_MODEL", "Qwen/test")
+    with pytest.raises(RuntimeError, match="not supported"):
+        embeddings.FastEmbedClient()
+    assert calls == []
+
+    monkeypatch.setenv("FASTEMBED_MODEL", "test-model")
+    catalog = sys.modules["fastembed"].TextEmbedding
+    monkeypatch.setattr(catalog, "list_supported_models", staticmethod(
+        lambda: [{"model": "test-model", "sources": {"hf": "Qwen/model"}}]
+    ))
+    with pytest.raises(RuntimeError, match="not supported"):
+        embeddings.FastEmbedClient()
+    assert calls == []
+    monkeypatch.setattr(catalog, "list_supported_models", staticmethod(
+        lambda: [{"model": "test-model", "sources": {"hf": "org/test-model"}}]
+    ))
+    embeddings.FastEmbedClient()
+    assert calls == [{"model_name": "test-model", "cache_dir": str(tmp_path)}]

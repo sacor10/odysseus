@@ -12,6 +12,36 @@ from core.middleware import INTERNAL_TOOL_HEADER, INTERNAL_TOOL_TOKEN
 
 
 @pytest.mark.asyncio
+async def test_launcher_model_status_is_live_and_not_persisted(monkeypatch, tmp_path):
+    monkeypatch.setattr(routes, "require_admin", lambda request: None)
+    monkeypatch.setattr(routes, "COOKBOOK_STATE_FILE", str(tmp_path / "cookbook.json"))
+    app = FastAPI()
+    app.include_router(routes.setup_cookbook_routes())
+    state = {
+        "status": "ready", "model": "model.gguf",
+        "base_url": "http://127.0.0.1:8000/v1", "started_by_launcher": True,
+    }
+    app.state.launcher_model_status = lambda: dict(state)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        assert (await client.get("/api/cookbook/launcher-model")).json() == {"model": state}
+        tasks = (await client.get("/api/cookbook/tasks/status")).json()["tasks"]
+        assert len(tasks) == 1
+        assert tasks[0]["status"] == "ready"
+        assert tasks[0]["launcher_managed"] is True
+        state["status"] = "stopped"
+        assert (await client.get("/api/cookbook/launcher-model")).json() == {"model": state}
+        tasks = (await client.get("/api/cookbook/tasks/status")).json()["tasks"]
+        assert len(tasks) == 1
+        assert tasks[0]["status"] == "stopped"
+        assert not (tmp_path / "cookbook.json").exists()
+        del app.state.launcher_model_status
+        assert (await client.get("/api/cookbook/launcher-model")).json() == {"model": None}
+        assert (await client.get("/api/cookbook/tasks/status")).json()["tasks"] == []
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize('remote', ['', 'linux', 'windows'])
 async def test_concurrent_cache_scans_keep_their_own_directories(monkeypatch, tmp_path, remote):
     monkeypatch.setattr(routes, 'TMUX_LOG_DIR', tmp_path)

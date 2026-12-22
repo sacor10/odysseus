@@ -15,6 +15,7 @@ from core.constants import internal_api_base
 from src.auth_helpers import get_current_user
 from src.constants import DATA_DIR, EMAIL_URGENCY_CACHE_DIR
 from src.endpoint_resolver import resolve_owner_registered_endpoint_url
+from src.owner_identity import effective_storage_owner
 from src.task_action_policy import (
     ADMIN_ONLY_TASK_ACTIONS,
     is_admin_only_task_action,
@@ -589,7 +590,7 @@ def setup_task_routes(task_scheduler) -> APIRouter:
     @router.get("/notification-logs")
     async def get_notification_logs(request: Request, limit: int = 200):
         """Return persisted task notifications without consuming them."""
-        user = _owner(request)
+        user = effective_storage_owner(_owner(request))
         if not user:
             return {"notifications": []}
         limit = max(1, min(int(limit or 200), 1000))
@@ -617,7 +618,7 @@ def setup_task_routes(task_scheduler) -> APIRouter:
     @router.post("/notification-logs")
     async def create_notification_log(request: Request):
         """Persist an in-app toast so Settings can show notification history."""
-        user = _owner(request)
+        user = effective_storage_owner(_owner(request))
         if not user:
             raise HTTPException(401, "Authentication required")
         body = await request.json()

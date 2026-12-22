@@ -158,6 +158,27 @@ def test_get_default_chat_user_no_prefs_share_enabled_resolves_global_defaults(m
     assert test_data["endpoint_id"] == "global-ep-123", \
         "Should get global endpoint_id"
 
+
+def test_desktop_default_does_not_substitute_missing_endpoint_or_model(monkeypatch):
+    import json
+
+    monkeypatch.setenv("ODYSSEUS_DESKTOP_LOCAL", "1")
+    monkeypatch.setattr(model_routes, "_load_settings", lambda: {
+        "default_endpoint_id": "selected", "default_model": "chosen",
+    })
+    endpoint = _FakeEndpoint("selected", "http://127.0.0.1:8000/v1")
+    endpoint.cached_models = json.dumps(["different"])
+    db = _make_db_session([])
+    monkeypatch.setattr(model_routes, "SessionLocal", lambda: db)
+    route = _get_default_chat_route(model_routes.setup_model_routes(model_discovery=None))
+    result = route(_make_request())
+    assert result["endpoint_id"] == ""
+    assert result["explicit_selection_required"] is True
+    monkeypatch.setattr(model_routes, "SessionLocal", lambda: _make_db_session([endpoint]))
+    result = route(_make_request())
+    assert result["model"] == ""
+    assert result["explicit_selection_required"] is True
+
 def test_get_default_chat_does_not_read_legacy_fallbacks(monkeypatch):
     """
     The preserved legacy list must not influence default model resolution.
