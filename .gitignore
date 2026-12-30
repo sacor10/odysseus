@@ -37,6 +37,10 @@ logs/
 *.sqlite
 *.sqlite3
 
+# Local AI models and llama.cpp runtimes downloaded by the setup wizard
+/models/
+/runtime/
+
 # Node
 node_modules/
 services/node_modules/
