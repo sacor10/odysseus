@@ -101,3 +101,29 @@ def test_desktop_model_exclusion_blocks_generation_and_picker(monkeypatch):
     with pytest.raises(HTTPException) as error:
         llm_call("http://127.0.0.1:8000", "Qwen/test", [])
     assert error.value.status_code == 400
+
+
+@pytest.mark.parametrize(
+    ("desktop_local", "searxng_instance", "expected"),
+    [
+        ("1", None, "duckduckgo"),
+        ("1", "http://localhost:8080", "searxng"),
+        (None, None, "searxng"),
+    ],
+)
+def test_desktop_search_provider_default(monkeypatch, tmp_path, desktop_local, searxng_instance, expected):
+    import src.settings as settings_mod
+
+    monkeypatch.setattr(settings_mod, "SETTINGS_FILE", str(tmp_path / "missing-settings.json"))
+    if desktop_local is None:
+        monkeypatch.delenv("ODYSSEUS_DESKTOP_LOCAL", raising=False)
+    else:
+        monkeypatch.setenv("ODYSSEUS_DESKTOP_LOCAL", desktop_local)
+    if searxng_instance is None:
+        monkeypatch.delenv("SEARXNG_INSTANCE", raising=False)
+    else:
+        monkeypatch.setenv("SEARXNG_INSTANCE", searxng_instance)
+
+    monkeypatch.setattr(settings_mod, "_settings_cache", None)
+    assert settings_mod.load_settings()["search_provider"] == expected
+    monkeypatch.setattr(settings_mod, "_settings_cache", None)

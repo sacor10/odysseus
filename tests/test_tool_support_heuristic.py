@@ -33,6 +33,10 @@ def _compute_is_api_model(model: str, endpoint_url: str, endpoint_supports=None)
     model_no_tools = any(kw in model_lc for kw in (
         "deepseek-r1",
         "gpt-oss",
+        "gemma-2",
+        "gemma2",
+        "gemma-3",
+        "gemma3",
     ))
 
     if endpoint_supports is True:
@@ -231,3 +235,37 @@ def test_route_tool_mode_matches_credential_distinct_endpoint(monkeypatch):
         "custom-model",
         headers={"Authorization": "Bearer key-two"},
     )[0] is False
+
+
+@pytest.mark.parametrize(
+    ("model", "expected"),
+    [
+        ("google_gemma-3-12b-it-Q8_0.gguf", False),
+        ("gemma-2-9b-it.gguf", False),
+        ("gemma4:e4b", True),
+        ("mistral-nemo-instruct-2407-Q5_K_M.gguf", True),
+    ],
+)
+def test_route_tool_mode_gemma_2_3_use_fenced_tools(monkeypatch, model, expected):
+    from core import database
+
+    class Query:
+        def filter(self, *args, **kwargs):
+            return self
+
+        def all(self):
+            return []
+
+    class Db:
+        def query(self, *args, **kwargs):
+            return Query()
+
+        def close(self):
+            return None
+
+    monkeypatch.setattr(database, "SessionLocal", lambda: Db())
+
+    assert _agent_route_tool_mode(
+        "http://127.0.0.1:8000/v1/chat/completions",
+        model,
+    )[0] is expected

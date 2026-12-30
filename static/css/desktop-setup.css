@@ -18,3 +18,35 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .status-row { display: flex; align-items: center; justify-content: space-between; gap: .75rem; margin-top: .75rem; }
 .status-row #cancel-action { margin-top: 0; flex: 0 0 auto; background: #5a3c43; }
 #message { white-space: pre-wrap; min-height: 1.5em; margin: 0; }
+.cookbook-trigger { flex: 0 0 auto; white-space: nowrap; background: #262e40; border: 1px solid #e06c75; color: #f6b3b8; font-weight: 600; }
+.cookbook-trigger:hover { background: #332732; }
+.cookbook-modal[hidden] { display: none; }
+.cookbook-modal { position: fixed; inset: 0; z-index: 1000; display: flex; align-items: center; justify-content: center; background: rgba(7, 10, 16, .78); padding: 1rem; }
+.cookbook-dialog { width: min(760px, 94vw); max-height: 84vh; display: flex; flex-direction: column; gap: .65rem; background: #141925; border: 1px solid #394d69; border-radius: 12px; padding: 1.25rem; box-shadow: 0 24px 64px rgba(0, 0, 0, .55); }
+.cookbook-header { display: flex; align-items: center; gap: .55rem; }
+.cookbook-header h2 { margin: 0 auto 0 0; font-size: 1.2rem; }
+.cookbook-close { margin: 0; padding: .2rem .6rem; font-size: 1.3rem; line-height: 1; background: transparent; color: #c5cede; border: 1px solid transparent; border-radius: 5px; }
+.cookbook-close:hover { border-color: #52647e; color: #fff; }
+.cookbook-hw-bar { margin: 0; }
+.cookbook-search-row button { flex: 0 0 auto; }
+.cookbook-toolbar { display: flex; align-items: center; justify-content: space-between; gap: .75rem; flex-wrap: wrap; }
+.cookbook-sorts { display: flex; gap: .4rem; }
+.cookbook-sort-btn { margin: 0; padding: .35rem .75rem; font-size: .88rem; background: #1b2535; border: 1px solid #394d69; color: #c5cede; }
+.cookbook-sort-btn.active { background: #e06c75; border-color: #e06c75; color: #fff; font-weight: 600; }
+.cookbook-fit-toggle { margin: 0; display: flex; align-items: center; gap: .4rem; font-size: .9rem; color: #c5cede; }
+.cookbook-status { margin: 0; min-height: 1.2em; font-size: .88rem; color: #9fb0c8; }
+.cookbook-list { flex: 1 1 auto; overflow-y: auto; display: flex; flex-direction: column; gap: .5rem; padding-right: .25rem; }
+.cookbook-card { display: flex; align-items: center; justify-content: space-between; gap: .75rem; padding: .7rem .85rem; background: #101520; border: 1px solid #2b384d; border-radius: 8px; }
+.cookbook-card:hover { border-color: #5b7396; }
+.cookbook-card-main { min-width: 0; flex: 1 1 auto; }
+.cookbook-card-title { font-weight: 600; color: #eef2fa; overflow-wrap: anywhere; }
+.cookbook-card-meta { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem .65rem; margin-top: .25rem; font-size: .82rem; color: #9fb0c8; }
+.cookbook-badge { display: inline-block; padding: .1rem .45rem; border-radius: 999px; font-size: .75rem; font-weight: 600; }
+.cookbook-badge.fit-gpu { background: rgba(80, 200, 120, .18); color: #7ee79f; border: 1px solid rgba(80, 200, 120, .4); }
+.cookbook-badge.fit-ram { background: rgba(240, 180, 60, .18); color: #f6cf7a; border: 1px solid rgba(240, 180, 60, .4); }
+.cookbook-badge.fit-tight { background: rgba(224, 108, 117, .18); color: #f59ba2; border: 1px solid rgba(224, 108, 117, .4); }
+.cookbook-badge.fit-unknown { background: rgba(154, 161, 178, .14); color: #b5bece; border: 1px solid rgba(154, 161, 178, .3); }
+.cookbook-card-actions { display: flex; align-items: center; gap: .5rem; flex: 0 0 auto; }
+.cookbook-card-actions a { color: #8cb4ff; font-size: .84rem; text-decoration: none; white-space: nowrap; }
+.cookbook-card-actions a:hover { text-decoration: underline; }
+.cookbook-card-actions button { margin: 0; padding: .4rem .8rem; font-size: .88rem; }

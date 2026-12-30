@@ -76,6 +76,30 @@ def test_model_download_requires_consent_before_network(client, monkeypatch):
     assert calls == []
 
 
+def test_desktop_cookbook_route_returns_filtered_models(client, monkeypatch):
+    import src.desktop_download
+
+    seen = {}
+
+    def fake_search(search="", sort="trending", limit=30, hardware=None):
+        seen["args"] = (search, sort, limit, hardware)
+        return {
+            "models": [{"repository": "bartowski/Mistral-Nemo-Instruct-2407-GGUF", "fit": "gpu", "params_b": 12.0}],
+            "hardware": hardware,
+        }
+
+    monkeypatch.setattr(src.desktop_download, "search_public_gguf_models", fake_search)
+    response = client.get("/api/desktop/setup/cookbook?search=mistral&sort=downloads&limit=12")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["models"][0]["repository"] == "bartowski/Mistral-Nemo-Instruct-2407-GGUF"
+    assert seen["args"][:3] == ("mistral", "downloads", 12)
+    assert isinstance(seen["args"][3], dict)
+
+    monkeypatch.delenv("ODYSSEUS_DESKTOP_LOCAL")
+    assert client.get("/api/desktop/setup/cookbook").status_code == 403
+
+
 def test_local_selection_surfaces_failures(client):
     def fail(path, auto_start):
         raise DesktopSetupError("model not ready")

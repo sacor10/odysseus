@@ -48,11 +48,13 @@ function updateRuntimeConsentText() {
 
 function memoryFitHint(sizeBytes) {
   if (!hardwareInfo || typeof sizeBytes !== 'number' || sizeBytes <= 0) return '';
-  const estimatedGb = (sizeBytes * 1.25) / (1024 ** 3);
-  if (typeof hardwareInfo.gpu_vram_gb === 'number' && estimatedGb <= hardwareInfo.gpu_vram_gb) {
+  const fileGb = sizeBytes / (1024 ** 3);
+  const vramEstimatedGb = fileGb * 1.25 + 2.0;
+  const ramEstimatedGb = fileGb * 1.25;
+  if (typeof hardwareInfo.gpu_vram_gb === 'number' && vramEstimatedGb <= hardwareInfo.gpu_vram_gb) {
     return 'fits VRAM estimate';
   }
-  if (typeof hardwareInfo.ram_gb === 'number' && estimatedGb <= hardwareInfo.ram_gb) {
+  if (typeof hardwareInfo.ram_gb === 'number' && ramEstimatedGb <= hardwareInfo.ram_gb) {
     return 'fits RAM estimate';
   }
   if (typeof hardwareInfo.ram_gb === 'number' || typeof hardwareInfo.gpu_vram_gb === 'number') {
@@ -164,7 +166,7 @@ $('repository').addEventListener('input', () => {
   $('download-consent').checked = false;
 });
 
-$('inspect-model').addEventListener('click', () => run(async signal => {
+async function inspectRepository(signal) {
   const repo = $('repository').value.trim();
   if (!repo) throw new Error('Enter a model repository.');
   message('Inspecting the public repository...');
@@ -183,7 +185,201 @@ $('inspect-model').addEventListener('click', () => run(async signal => {
   $('model-card').href = `https://huggingface.co/${info.repository}`;
   $('model-card').hidden = false;
   message('Choose a file and review its license before downloading.');
-}));
+}
+
+$('inspect-model').addEventListener('click', () => run(inspectRepository));
+
+let cookbookSort = 'trending';
+let cookbookModels = [];
+let cookbookController = null;
+let cookbookFitInitialized = false;
+
+function formatCompactCount(value) {
+  const num = Number(value) || 0;
+  if (num >= 1_000_000) return `${(num / 1_000_000).toFixed(1)}M`;
+  if (num >= 1_000) return `${(num / 1_000).toFixed(1)}k`;
+  return String(num);
+}
+
+function updateCookbookHwBar() {
+  const bar = $('cookbook-hw-bar');
+  if (!bar) return;
+  const parts = [];
+  if (hardwareInfo) {
+    if (hardwareInfo.gpu_detected && hardwareInfo.gpu_name) {
+      const vram = typeof hardwareInfo.gpu_vram_gb === 'number'
+        ? ` (${hardwareInfo.gpu_vram_gb.toFixed(1)} GiB VRAM)`
+        : '';
+      parts.push(`GPU: ${hardwareInfo.gpu_name}${vram}`);
+    }
+    if (typeof hardwareInfo.ram_gb === 'number') {
+      parts.push(`RAM: ${hardwareInfo.ram_gb.toFixed(1)} GiB`);
+    }
+  }
+  if (parts.length) {
+    bar.textContent = `Ranking GGUF models for — ${parts.join(' · ')}`;
+    bar.hidden = false;
+  } else {
+    bar.hidden = true;
+  }
+}
+
+function renderCookbookModels() {
+  const list = $('cookbook-list');
+  const status = $('cookbook-status');
+  const fitsGpuOnly = $('cookbook-fits-gpu').checked;
+  const filtered = fitsGpuOnly
+    ? cookbookModels.filter(m => m.fit === 'gpu')
+    : cookbookModels;
+
+  list.replaceChildren();
+  if (!filtered.length) {
+    if (fitsGpuOnly && cookbookModels.length) {
+      status.textContent = `No models matched "Fits GPU only" out of ${cookbookModels.length} results. Uncheck "Fits GPU only" or search for a smaller model.`;
+    } else if (!status.textContent.startsWith('Could not')) {
+      status.textContent = 'No matching public GGUF models found.';
+    }
+    return;
+  }
+
+  status.textContent = `Showing ${filtered.length} public GGUF model${filtered.length === 1 ? '' : 's'}. Fit estimates use Q4 size + VRAM headroom.`;
+
+  for (const model of filtered) {
+    const card = document.createElement('div');
+    card.className = 'cookbook-card';
+
+    const main = document.createElement('div');
+    main.className = 'cookbook-card-main';
+
+    const title = document.createElement('div');
+    title.className = 'cookbook-card-title';
+    title.textContent = model.repository;
+    main.appendChild(title);
+
+    const meta = document.createElement('div');
+    meta.className = 'cookbook-card-meta';
+
+    const fitLabels = {gpu: 'Fits GPU', ram: 'Fits RAM', tight: 'Tight'};
+    if (fitLabels[model.fit]) {
+      const badge = document.createElement('span');
+      badge.className = `cookbook-badge fit-${model.fit}`;
+      badge.textContent = fitLabels[model.fit];
+      meta.appendChild(badge);
+    }
+
+    const details = [];
+    if (typeof model.params_b === 'number') {
+      details.push(`${Number.isInteger(model.params_b) ? model.params_b : model.params_b.toFixed(1)}B`);
+    }
+    if (typeof model.est_q4_gb === 'number') {
+      details.push(`~${model.est_q4_gb.toFixed(1)} GiB Q4`);
+    }
+    if (model.downloads) details.push(`${formatCompactCount(model.downloads)} dl`);
+    if (model.likes) details.push(`${formatCompactCount(model.likes)} likes`);
+    if (details.length) {
+      const span = document.createElement('span');
+      span.textContent = details.join(' · ');
+      meta.appendChild(span);
+    }
+
+    main.appendChild(meta);
+    card.appendChild(main);
+
+    const actions = document.createElement('div');
+    actions.className = 'cookbook-card-actions';
+
+    const link = document.createElement('a');
+    link.href = `https://huggingface.co/${model.repository}`;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    link.textContent = 'Card';
+    actions.appendChild(link);
+
+    const selectBtn = document.createElement('button');
+    selectBtn.type = 'button';
+    selectBtn.className = 'primary';
+    selectBtn.textContent = 'Select';
+    selectBtn.addEventListener('click', () => {
+      closeCookbookModal();
+      $('repository').value = model.repository;
+      $('repository').dispatchEvent(new Event('input'));
+      run(inspectRepository);
+    });
+    actions.appendChild(selectBtn);
+
+    card.appendChild(actions);
+    list.appendChild(card);
+  }
+}
+
+async function loadCookbookModels() {
+  if (cookbookController) cookbookController.abort();
+  cookbookController = new AbortController();
+  const signal = cookbookController.signal;
+  const search = $('cookbook-search').value.trim();
+  $('cookbook-status').textContent = 'Loading public GGUF models from Hugging Face...';
+  $('cookbook-list').replaceChildren();
+  try {
+    const params = new URLSearchParams({sort: cookbookSort, limit: '30'});
+    if (search) params.set('search', search);
+    const data = await request('/api/desktop/setup/cookbook?' + params.toString(), {signal});
+    if (data.hardware && !hardwareInfo) {
+      hardwareInfo = data.hardware;
+    }
+    updateCookbookHwBar();
+    cookbookModels = Array.isArray(data.models) ? data.models : [];
+    renderCookbookModels();
+  } catch (error) {
+    if (error && error.name === 'AbortError') return;
+    cookbookModels = [];
+    $('cookbook-status').textContent = `Could not load Cookbook models: ${error.message}`;
+  }
+}
+
+function openCookbookModal() {
+  if (!cookbookFitInitialized) {
+    $('cookbook-fits-gpu').checked = Boolean(hardwareInfo && hardwareInfo.gpu_detected);
+    cookbookFitInitialized = true;
+  }
+  updateCookbookHwBar();
+  $('cookbook-modal').hidden = false;
+  $('cookbook-search').focus();
+  loadCookbookModels();
+}
+
+function closeCookbookModal() {
+  if (cookbookController) {
+    cookbookController.abort();
+    cookbookController = null;
+  }
+  $('cookbook-modal').hidden = true;
+}
+
+$('open-cookbook').addEventListener('click', openCookbookModal);
+$('close-cookbook-modal').addEventListener('click', closeCookbookModal);
+$('cookbook-modal').addEventListener('click', event => {
+  if (event.target === $('cookbook-modal')) closeCookbookModal();
+});
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && !$('cookbook-modal').hidden) closeCookbookModal();
+});
+$('cookbook-search-btn').addEventListener('click', loadCookbookModels);
+$('cookbook-search').addEventListener('keydown', event => {
+  if (event.key === 'Enter') {
+    event.preventDefault();
+    loadCookbookModels();
+  }
+});
+for (const btn of document.querySelectorAll('.cookbook-sort-btn')) {
+  btn.addEventListener('click', () => {
+    cookbookSort = btn.dataset.cookbookSort || 'trending';
+    for (const item of document.querySelectorAll('.cookbook-sort-btn')) {
+      item.classList.toggle('active', item === btn);
+    }
+    loadCookbookModels();
+  });
+}
+$('cookbook-fits-gpu').addEventListener('change', renderCookbookModels);
 
 $('download-model').addEventListener('click', () => run(async signal => {
   if (!inspectedModel || !$('download-file').value) throw new Error('Choose a model file first.');

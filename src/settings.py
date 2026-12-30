@@ -6,6 +6,7 @@ All modules should import from here instead of accessing files directly.
 """
 
 import json
+import os
 import time
 import logging
 from typing import Any
@@ -233,20 +234,28 @@ DEFAULT_FEATURES = {
 
 # ── Settings (data/settings.json) ──
 
+def _default_settings() -> dict:
+    defaults = dict(DEFAULT_SETTINGS)
+    if os.getenv("ODYSSEUS_DESKTOP_LOCAL") == "1" and not os.getenv("SEARXNG_INSTANCE"):
+        defaults["search_provider"] = "duckduckgo"
+    return defaults
+
+
 def load_settings() -> dict:
     """Load settings merged with defaults. Always returns a complete dict."""
     global _settings_cache
     now = time.monotonic()
     if _settings_cache and (now - _settings_cache[0]) < _CACHE_TTL:
         return _settings_cache[1]
+    defaults = _default_settings()
     try:
         with open(SETTINGS_FILE, "r", encoding="utf-8") as f:
             saved = json.load(f)
         if not isinstance(saved, dict):
             raise ValueError("settings must be an object")
-        merged = {**DEFAULT_SETTINGS, **saved}
+        merged = {**defaults, **saved}
     except (FileNotFoundError, PermissionError, json.JSONDecodeError, ValueError):
-        merged = dict(DEFAULT_SETTINGS)
+        merged = defaults
     _settings_cache = (now, merged)
     return merged
 

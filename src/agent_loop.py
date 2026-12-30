@@ -8454,6 +8454,10 @@ def _agent_route_tool_mode(
     model_no_tools = any(kw in model_lc for kw in (
         "deepseek-r1",
         "gpt-oss",
+        "gemma-2",
+        "gemma2",
+        "gemma-3",
+        "gemma3",
     ))
     is_ollama_native = _is_ollama_native_url(endpoint_url or "")
     ollama_openai_compat = _is_ollama_openai_compat_url(endpoint_url or "")

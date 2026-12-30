@@ -1,0 +1,77 @@
+﻿<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             x:Class="OdysseusDesktop.MainPage"
+             Title="Odysseus"
+             BackgroundColor="#111318">
+
+    <Grid BackgroundColor="#111318">
+        <!-- Hosted workspace WebView2 (source set programmatically after CoreWebView2 init) -->
+        <WebView x:Name="WorkspaceWebView"
+                 IsVisible="False"
+                 HorizontalOptions="Fill"
+                 VerticalOptions="Fill" />
+
+        <!-- Native startup / error overlay -->
+        <Grid x:Name="LoadingOverlay"
+              BackgroundColor="#111318"
+              Padding="32">
+            <VerticalStackLayout HorizontalOptions="Center"
+                                 VerticalOptions="Center"
+                                 Spacing="14"
+                                 MaximumWidthRequest="680">
+                <Label Text="Odysseus"
+                       FontSize="34"
+                       FontAttributes="Bold"
+                       TextColor="#E06C75"
+                       HorizontalTextAlignment="Center" />
+
+                <Label Text="Local AI Desktop Workspace"
+                       FontSize="14"
+                       TextColor="#9AA1B2"
+                       HorizontalTextAlignment="Center" />
+
+                <ActivityIndicator x:Name="LoadingSpinner"
+                                   IsRunning="True"
+                                   Color="#E06C75"
+                                   WidthRequest="36"
+                                   HeightRequest="36"
+                                   Margin="0,12,0,0"
+                                   HorizontalOptions="Center" />
+
+                <Label x:Name="StatusLabel"
+                       Text="Starting Odysseus and loading local model..."
+                       FontSize="14"
+                       TextColor="#D6DAE6"
+                       HorizontalTextAlignment="Center"
+                       LineBreakMode="WordWrap" />
+
+                <VerticalStackLayout x:Name="ErrorPanel"
+                                     IsVisible="False"
+                                     Spacing="12"
+                                     Margin="0,8,0,0">
+                    <Editor x:Name="ErrorLogEditor"
+                            IsReadOnly="True"
+                            BackgroundColor="#1A1D26"
+                            TextColor="#D6DAE6"
+                            FontFamily="Consolas"
+                            FontSize="12"
+                            HeightRequest="240"
+                            WidthRequest="620"
+                            AutoSize="Disabled" />
+
+                    <Button x:Name="RetryButton"
+                            Text="Retry"
+                            Clicked="OnRetryClicked"
+                            BackgroundColor="#E06C75"
+                            TextColor="#FFFFFF"
+                            FontAttributes="Bold"
+                            CornerRadius="6"
+                            Padding="24,10"
+                            HorizontalOptions="Center" />
+                </VerticalStackLayout>
+            </VerticalStackLayout>
+        </Grid>
+    </Grid>
+
+</ContentPage>

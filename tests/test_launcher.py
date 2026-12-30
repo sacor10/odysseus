@@ -273,6 +273,7 @@ def test_ensure_local_model_server_launches_cuda_server_and_waits(monkeypatch, t
     assert command[0] == str(server)
     assert command[command.index("--model") + 1] == str(model)
     assert command[command.index("--host") + 1] == "127.0.0.1"
+    assert command[command.index("-np") + 1] == "1"
     assert kwargs["env"]["CUDA_VISIBLE_DEVICES"] == "0"
     assert kwargs["stdin"] == subprocess.DEVNULL
     assert kwargs["creationflags"] == getattr(subprocess, "CREATE_NO_WINDOW", 0)

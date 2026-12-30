@@ -207,3 +207,60 @@ test('cancel button aborts an in-flight endpoint test without saving or locking 
   assert.equal(await page.locator('#cancel-action').isVisible(), false);
   assert.equal(await page.locator('#start-endpoint').isDisabled(), true);
 });
+
+test('cookbook button opens modal, filters GPU fit, and auto-inspects selected repo', async t => {
+  const page = await setup(
+    t,
+    route => route.fulfill({ status: 404 }),
+    {
+      initialSource: 'download',
+      setupStatus: {
+        runtime_installed: false,
+        installed_runtimes: [],
+        recommended_runtime: 'vulkan',
+        models_dir: 'C:\\Users\\Test\\.odysseus\\models',
+        hardware: {
+          ram_gb: 64,
+          gpu_detected: true,
+          gpu_name: 'Test RTX',
+          gpu_vram_gb: 16,
+          free_disk_gb: 500,
+        },
+      },
+      routes: {
+        '/api/desktop/setup/cookbook': route => route.fulfill({
+          json: {
+            models: [
+              { repository: 'bartowski/Mistral-Nemo-Instruct-2407-GGUF', params_b: 12, est_q4_gb: 7.0, fit: 'gpu', downloads: 50000, likes: 300 },
+              { repository: 'owner/Huge-70B-GGUF', params_b: 70, est_q4_gb: 40.6, fit: 'ram', downloads: 12000, likes: 80 },
+            ],
+          },
+        }),
+        '/api/desktop/setup/model-info': route => route.fulfill({
+          json: {
+            repository: 'bartowski/Mistral-Nemo-Instruct-2407-GGUF',
+            revision: 'rev999',
+            license: 'apache-2.0',
+            files: [{ name: 'Mistral-Nemo-Q4_K_M.gguf', size: 7 * 1024 ** 3, sha256: 'b'.repeat(64) }],
+          },
+        }),
+      },
+    },
+  );
+
+  await page.locator('#open-cookbook').click();
+  await page.locator('#cookbook-modal').waitFor({ state: 'visible' });
+  await page.locator('.cookbook-card').first().waitFor({ state: 'visible' });
+  assert.equal(await page.locator('.cookbook-card').count(), 1);
+  assert.match(await page.locator('.cookbook-card').first().innerText(), /Fits GPU/);
+
+  await page.locator('#cookbook-fits-gpu').uncheck();
+  assert.equal(await page.locator('.cookbook-card').count(), 2);
+
+  await page.locator('.cookbook-card').first().getByRole('button', { name: 'Select' }).click();
+  assert.equal(await page.locator('#cookbook-modal').isVisible(), false);
+  assert.equal(await page.locator('#repository').inputValue(), 'bartowski/Mistral-Nemo-Instruct-2407-GGUF');
+  await page.waitForFunction(() => !document.querySelector('#download-file').disabled);
+  const optionText = await page.locator('#download-file option').nth(1).innerText();
+  assert.match(optionText, /Mistral-Nemo-Q4_K_M\.gguf/);
+});

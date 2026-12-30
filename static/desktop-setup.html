@@ -27,7 +27,10 @@
       <p>Enter a Hugging Face repository to inspect its available single-file GGUF models. Inspecting and downloading contacts Hugging Face. No account is used.</p>
       <p id="download-destination" class="info-box" hidden></p>
       <label for="repository">Repository (owner/name)</label>
-      <input id="repository" type="text" autocomplete="off" placeholder="owner/model-repository">
+      <div class="row">
+        <input id="repository" type="text" autocomplete="off" placeholder="Pick from Cookbook or type owner/name">
+        <button id="open-cookbook" type="button" class="cookbook-trigger" aria-haspopup="dialog" aria-controls="cookbook-modal">Cookbook &#9662;</button>
+      </div>
       <button id="inspect-model" type="button">Inspect repository</button>
       <p id="model-info"></p>
       <a id="model-card" target="_blank" rel="noopener noreferrer" hidden>Review the model card and license</a>
@@ -76,5 +79,30 @@
       <button id="cancel-action" type="button" hidden>Cancel</button>
     </div>
   </main>
+
+  <div id="cookbook-modal" class="cookbook-modal" role="dialog" aria-modal="true" aria-labelledby="cookbook-modal-title" hidden>
+    <div class="cookbook-dialog">
+      <div class="cookbook-header">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#e06c75" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 7v14"/><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/></svg>
+        <h2 id="cookbook-modal-title">Cookbook</h2>
+        <button id="close-cookbook-modal" type="button" class="cookbook-close" aria-label="Close Cookbook">&times;</button>
+      </div>
+      <p id="cookbook-hw-bar" class="info-box cookbook-hw-bar" hidden></p>
+      <div class="row cookbook-search-row">
+        <input id="cookbook-search" type="text" autocomplete="off" placeholder="Search GGUF models (e.g. mistral, llama, gemma, deepseek)...">
+        <button id="cookbook-search-btn" type="button" class="primary">Search</button>
+      </div>
+      <div class="cookbook-toolbar">
+        <div class="cookbook-sorts" role="group" aria-label="Sort models">
+          <button type="button" class="cookbook-sort-btn active" data-cookbook-sort="trending">Trending</button>
+          <button type="button" class="cookbook-sort-btn" data-cookbook-sort="downloads">Downloads</button>
+          <button type="button" class="cookbook-sort-btn" data-cookbook-sort="likes">Likes</button>
+        </div>
+        <label class="check cookbook-fit-toggle"><input id="cookbook-fits-gpu" type="checkbox"> Fits GPU only</label>
+      </div>
+      <p id="cookbook-status" class="cookbook-status" role="status" aria-live="polite"></p>
+      <div id="cookbook-list" class="cookbook-list"></div>
+    </div>
+  </div>
 </body>
 </html>

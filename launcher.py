@@ -436,6 +436,7 @@ def ensure_local_model_server(start_timeout=None, *, model=None):
         "--port", port,
         "-ngl", ngl,
         "-c", "20000",
+        "-np", "1",
         "--flash-attn", "auto",
     ]
     try:
