@@ -1707,6 +1707,10 @@ export function _expandModelRow(row, modelData) {
   const ctx = modelData.context || 8192;
 
   const dlSource = _downloadSourceRepo(modelData, backend);
+  const setupPick = typeof window !== 'undefined' && typeof window.__odysseusSetupPickRepo === 'function'
+    ? window.__odysseusSetupPickRepo
+    : null;
+  const setupRepo = _downloadSourceRepo(modelData, 'llamacpp').repo || dlSource.repo || modelData.name;
   const hfUrl = `https://huggingface.co/${dlSource.repo}`;
   let html = `<div class="hwfit-action-panel" data-model-name="${esc(modelData.name)}">`;
   html += `<div class="hwfit-panel-header">`;
@@ -1715,6 +1719,9 @@ export function _expandModelRow(row, modelData) {
   html += `<a href="${esc(hfUrl)}" target="_blank" rel="noopener" class="hwfit-panel-hf-link" title="View download source on HuggingFace">HF \u2197</a>`;
   html += `</div>`;
   html += `<div class="hwfit-panel-actions">`;
+  if (setupPick) {
+    html += `<button class="cookbook-btn cookbook-run-btn hwfit-setup-pick-btn">Use in Setup</button>`;
+  }
   html += `<button class="cookbook-btn hwfit-dl-btn">Download</button>`;
   if (modelData.is_image_gen) {
     html += `<button class="cookbook-btn cookbook-run-btn hwfit-quickrun-btn" title="Download + run as an image endpoint">Run Image</button>`;
@@ -1742,10 +1749,20 @@ export function _expandModelRow(row, modelData) {
   row.insertAdjacentHTML('afterend', html);
   const panel = row.nextElementSibling;
 
+  // Wire setup picker button (first-run desktop setup wizard)
+  const setupPickBtn = panel.querySelector('.hwfit-setup-pick-btn');
+  if (setupPickBtn && setupPick) {
+    setupPickBtn.addEventListener('click', () => setupPick(setupRepo));
+  }
+
   // Wire download button
   const dlBtn = panel.querySelector('.hwfit-dl-btn');
   if (dlBtn) {
     dlBtn.addEventListener('click', () => {
+      if (setupPick) {
+        setupPick(setupRepo);
+        return;
+      }
       const host = _syncHostFromScanDropdown();   // host the user picked, passed explicitly
       if (backend === 'ollama') {
         _runPanelCmd(panel, _buildDownloadCmd(modelData, backend), { timeout: 0 });

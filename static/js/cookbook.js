@@ -2581,6 +2581,10 @@ function _wireTabEvents(body) {
         dlInput.focus();
         return;
       }
+      if (typeof window !== 'undefined' && typeof window.__odysseusSetupPickRepo === 'function' && !ollamaName) {
+        window.__odysseusSetupPickRepo(repo);
+        return;
+      }
       const looksGgufRepo = !ollamaName && !_fileSplit && !autoInclude && /\bgguf\b/i.test(repo);
       if (looksGgufRepo && !pickerInclude) {
         const oldText = dlBtn.textContent;
@@ -2865,6 +2869,10 @@ function _wireTabEvents(body) {
         hfList.querySelectorAll('.cookbook-hf-latest-card').forEach(card => {
           card.addEventListener('click', (e) => {
             if (e.target.closest('a')) return;
+            if (typeof window !== 'undefined' && typeof window.__odysseusSetupPickRepo === 'function') {
+              window.__odysseusSetupPickRepo(card.dataset.repo);
+              return;
+            }
             if (dlInput) {
               dlInput.value = card.dataset.repo;
               dlInput.focus();
@@ -3798,19 +3806,27 @@ setInterval(() => {
   if (activeTab === 'Running') _refreshSharedCookbookState('active-poll');
 }, 5000);
 
-// Close button
-document.addEventListener('DOMContentLoaded', () => {
+// Close button & backdrop click (also supports dynamic import after page load)
+let _cookbookChromeBound = false;
+function _bindCookbookModalChrome() {
+  if (_cookbookChromeBound) return;
   const closeBtn = document.getElementById('close-cookbook-modal');
-  if (closeBtn) closeBtn.addEventListener('click', close);
-
   const modal = document.getElementById('cookbook-modal');
+  if (!closeBtn && !modal) return;
+  _cookbookChromeBound = true;
+  if (closeBtn) closeBtn.addEventListener('click', close);
   if (modal) {
     modal.addEventListener('click', (e) => {
       if (uiModule.isTouchInsideModal()) return;
       if (e.target === modal) close();
     });
   }
-});
+}
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', _bindCookbookModalChrome);
+} else {
+  _bindCookbookModalChrome();
+}
 
 // ── Initialize sub-modules ──
 

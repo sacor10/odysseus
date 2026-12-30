@@ -142,29 +142,6 @@ async def desktop_model_info(request: Request, repo_id: str):
         raise HTTPException(400, str(exc)) from exc
 
 
-@router.get("/api/desktop/setup/cookbook")
-async def desktop_cookbook_models(
-    request: Request,
-    search: str = "",
-    sort: Literal["trending", "downloads", "likes"] = "trending",
-    limit: int = 30,
-):
-    _require_desktop(request)
-    from src.desktop_download import ModelDownloadError, search_public_gguf_models
-    hardware = detect_windows_hardware(Path(DATA_DIR).parent / "models")
-    clamped = max(1, min(limit, 50))
-    try:
-        return await asyncio.to_thread(
-            search_public_gguf_models,
-            search=search,
-            sort=sort,
-            limit=clamped,
-            hardware=hardware,
-        )
-    except ModelDownloadError as exc:
-        raise HTTPException(503, str(exc)) from exc
-
-
 class ModelDownloadRequest(BaseModel):
     repo_id: str
     revision: str

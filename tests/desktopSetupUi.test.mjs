@@ -208,7 +208,7 @@ test('cancel button aborts an in-flight endpoint test without saving or locking 
   assert.equal(await page.locator('#start-endpoint').isDisabled(), true);
 });
 
-test('cookbook button opens modal, filters GPU fit, and auto-inspects selected repo', async t => {
+test('cookbook button opens real cookbook module and auto-inspects picked repo', async t => {
   const page = await setup(
     t,
     route => route.fulfill({ status: 404 }),
@@ -228,13 +228,20 @@ test('cookbook button opens modal, filters GPU fit, and auto-inspects selected r
         },
       },
       routes: {
-        '/api/desktop/setup/cookbook': route => route.fulfill({
-          json: {
-            models: [
-              { repository: 'bartowski/Mistral-Nemo-Instruct-2407-GGUF', params_b: 12, est_q4_gb: 7.0, fit: 'gpu', downloads: 50000, likes: 300 },
-              { repository: 'owner/Huge-70B-GGUF', params_b: 70, est_q4_gb: 40.6, fit: 'ram', downloads: 12000, likes: 80 },
-            ],
-          },
+        '/static/js/cookbook.js': route => route.fulfill({
+          contentType: 'text/javascript',
+          body: `
+            const cookbook = {
+              open(opts) {
+                window.__cookbookOpenedWith = opts;
+                document.querySelector('#cookbook-modal').classList.remove('hidden');
+              },
+              close() {
+                document.querySelector('#cookbook-modal').classList.add('hidden');
+              },
+            };
+            export default cookbook;
+          `,
         }),
         '/api/desktop/setup/model-info': route => route.fulfill({
           json: {
@@ -249,16 +256,12 @@ test('cookbook button opens modal, filters GPU fit, and auto-inspects selected r
   );
 
   await page.locator('#open-cookbook').click();
-  await page.locator('#cookbook-modal').waitFor({ state: 'visible' });
-  await page.locator('.cookbook-card').first().waitFor({ state: 'visible' });
-  assert.equal(await page.locator('.cookbook-card').count(), 1);
-  assert.match(await page.locator('.cookbook-card').first().innerText(), /Fits GPU/);
+  await page.waitForFunction(() => Boolean(window.__cookbookOpenedWith));
+  assert.deepEqual(await page.evaluate(() => window.__cookbookOpenedWith), { tab: 'Search' });
+  assert.equal(await page.evaluate(() => document.querySelector('#cookbook-modal').classList.contains('hidden')), false);
 
-  await page.locator('#cookbook-fits-gpu').uncheck();
-  assert.equal(await page.locator('.cookbook-card').count(), 2);
-
-  await page.locator('.cookbook-card').first().getByRole('button', { name: 'Select' }).click();
-  assert.equal(await page.locator('#cookbook-modal').isVisible(), false);
+  await page.evaluate(() => window.__odysseusSetupPickRepo('bartowski/Mistral-Nemo-Instruct-2407-GGUF'));
+  assert.equal(await page.evaluate(() => document.querySelector('#cookbook-modal').classList.contains('hidden')), true);
   assert.equal(await page.locator('#repository').inputValue(), 'bartowski/Mistral-Nemo-Instruct-2407-GGUF');
   await page.waitForFunction(() => !document.querySelector('#download-file').disabled);
   const optionText = await page.locator('#download-file option').nth(1).innerText();
