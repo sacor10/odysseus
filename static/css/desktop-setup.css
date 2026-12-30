@@ -24,6 +24,12 @@ body.setup-page > main label { display: block; margin: 1rem 0 .35rem; font-weigh
 body.setup-page > main input,
 body.setup-page > main select,
 body.setup-page > main button { font: inherit; }
+/* The shared app styles fix controls at 32px, which clips this page's larger text. */
+body.setup-page > main input:not([type=checkbox]),
+body.setup-page > main select,
+body.setup-page > main button { height: auto; min-height: 44px; }
+body.setup-page > main a { color: #9dbcff; text-underline-offset: 3px; }
+body.setup-page > main a:hover { color: #c9daff; }
 body.setup-page > main input:not([type=checkbox]),
 body.setup-page > main select {
   width: 100%;

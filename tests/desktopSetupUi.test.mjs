@@ -267,3 +267,43 @@ test('cookbook button opens real cookbook module and auto-inspects picked repo',
   const optionText = await page.locator('#download-file option').nth(1).innerText();
   assert.match(optionText, /Mistral-Nemo-Q4_K_M\.gguf/);
 });
+
+test('every control and link is readable with the real stylesheets', async t => {
+  const routes = {};
+  for (const [, path] of html.matchAll(/href="(\/static\/css\/[^"]+)"/g)) {
+    const body = fs.readFileSync(new URL(`..${path}`, import.meta.url), 'utf8');
+    routes[path] = route => route.fulfill({ contentType: 'text/css', body });
+  }
+  const page = await setup(t, route => route.fulfill({ status: 404 }), { routes });
+  await page.waitForFunction(() => document.styleSheets.length >= 7);
+
+  const problems = await page.evaluate(() => {
+    document.querySelectorAll('main [hidden]').forEach(element => { element.hidden = false; });
+    const luminance = color => {
+      const [r, g, b] = color.match(/[\d.]+/g).slice(0, 3).map(Number).map(value => {
+        const c = value / 255;
+        return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+    const found = [];
+    for (const element of document.querySelectorAll('main button, main select, main input:not([type=checkbox])')) {
+      const style = getComputedStyle(element);
+      const room = element.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+      const needed = parseFloat(style.fontSize) * 1.2;
+      if (room < needed) found.push(`${element.id}: ${room}px of room for ${needed}px text`);
+    }
+    const panel = luminance(getComputedStyle(document.querySelector('main')).backgroundColor);
+    for (const link of document.querySelectorAll('main a')) {
+      const text = luminance(getComputedStyle(link).color);
+      const contrast = (Math.max(text, panel) + 0.05) / (Math.min(text, panel) + 0.05);
+      if (contrast < 4.5) found.push(`link "${link.textContent}": contrast ${contrast.toFixed(1)}`);
+    }
+    return found;
+  });
+  assert.deepEqual(problems, []);
+  if (process.env.ODYSSEUS_SETUP_SHOT) {
+    await page.setViewportSize({ width: 900, height: 1000 });
+    await page.screenshot({ path: process.env.ODYSSEUS_SETUP_SHOT, fullPage: true });
+  }
+});
