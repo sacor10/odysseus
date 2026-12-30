@@ -1,56 +1,66 @@
 #Requires -Version 5.1
 <#
-  Build a standalone one-click Windows setup wizard (Odysseus-Setup.exe) for
-  the native .NET 10 MAUI (WinUI 3) Odysseus desktop app with the bundled
-  headless Python backend (OdysseusBackend.exe).
+  Build the Windows setup wizard for the native .NET 10 MAUI (WinUI 3) Odysseus
+  desktop app with the bundled headless Python backend (OdysseusBackend.exe).
 
-  Output:
-    desktop-maui\dist\Odysseus-Setup.exe
+  Output (upload BOTH to the release, the payload first):
+    desktop-maui\dist\Odysseus-Payload-<hash>.zip   the app, fetched by the wizard
+    desktop-maui\dist\Odysseus-Setup.exe            the wizard users download
+
+  The payload must stay out of the exe. Windows Defender scans an executable in
+  full before it may start, so a self-extracting 286 MB setup showed no window
+  for 20-30 seconds after the double-click.
+
+  -SetupOnly rebuilds just the wizard around the payload already in dist.
 #>
+param(
+    [switch]$SetupOnly,
+    [string]$ReleaseUrl = "https://github.com/sacor10/odysseus/releases/download/v1.0.3-desktop"
+)
 
 $ErrorActionPreference = "Stop"
 
 $mauiRoot = $PSScriptRoot
 $repoRoot = Split-Path -Parent $mauiRoot
 $csproj = Join-Path $mauiRoot "OdysseusDesktop\OdysseusDesktop.csproj"
-$setupCs = Join-Path $mauiRoot "installer\MauiSetup.cs"
-$uninstallCs = Join-Path $mauiRoot "installer\MauiUninstall.cs"
+$installerDir = Join-Path $mauiRoot "installer"
+$manifest = Join-Path $installerDir "Setup.manifest"
 $iconPath = Join-Path $repoRoot "static\icon.ico"
 $outDir = Join-Path $mauiRoot "dist"
 $outputExe = Join-Path $outDir "Odysseus-Setup.exe"
+$maxSetupBytes = 2MB
 
-$dotnet = Join-Path $env:LOCALAPPDATA "Microsoft\dotnet\dotnet.exe"
-if (-not (Test-Path -LiteralPath $dotnet -PathType Leaf)) {
-    $dotnetCmd = Get-Command dotnet.exe -ErrorAction SilentlyContinue
-    if ($dotnetCmd) { $dotnet = $dotnetCmd.Source } else { throw ".NET 10 SDK not found." }
-}
-
-$csc = Join-Path $env:WINDIR "Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+$framework = Join-Path $env:WINDIR "Microsoft.NET\Framework64\v4.0.30319"
+$csc = Join-Path $framework "csc.exe"
 if (-not (Test-Path -LiteralPath $csc -PathType Leaf)) {
     throw "The .NET Framework C# compiler was not found: $csc"
 }
 
 $work = Join-Path ([IO.Path]::GetTempPath()) ("odysseus-maui-setup-" + [Guid]::NewGuid().ToString("N"))
 $staging = Join-Path $work "staging"
-$payloadZip = Join-Path $work "OdysseusPayload.zip"
-$stubExe = Join-Path $work "MauiSetupStub.exe"
 New-Item -ItemType Directory -Force -Path $staging | Out-Null
 New-Item -ItemType Directory -Force -Path $outDir | Out-Null
 
-try {
-    Write-Host "==> 1. Building bundled headless backend (PyInstaller)..." -ForegroundColor Cyan
-    & powershell -ExecutionPolicy Bypass -File (Join-Path $repoRoot "build-windows-portable.ps1")
+function Build-Payload {
+    $dotnet = Join-Path $env:LOCALAPPDATA "Microsoft\dotnet\dotnet.exe"
+    if (-not (Test-Path -LiteralPath $dotnet -PathType Leaf)) {
+        $dotnetCmd = Get-Command dotnet.exe -ErrorAction SilentlyContinue
+        if ($dotnetCmd) { $dotnet = $dotnetCmd.Source } else { throw ".NET 10 SDK not found." }
+    }
+
+    Write-Host "==> Building bundled headless backend (PyInstaller)..." -ForegroundColor Cyan
+    & powershell -ExecutionPolicy Bypass -File (Join-Path $repoRoot "build-windows-portable.ps1") | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "build-windows-portable.ps1 failed." }
     $backendSrc = Join-Path $repoRoot "dist-oneclick-ready\Odysseus.exe"
     if (-not (Test-Path -LiteralPath $backendSrc -PathType Leaf)) {
         throw "Bundled backend executable not found: $backendSrc"
     }
 
-    Write-Host "==> 2. Publishing native .NET 10 MAUI desktop app..." -ForegroundColor Cyan
-    & $dotnet publish $csproj -f net10.0-windows10.0.19041.0 -c Release -r win-x64 --self-contained true -o $staging
+    Write-Host "==> Publishing native .NET 10 MAUI desktop app..." -ForegroundColor Cyan
+    & $dotnet publish $csproj -f net10.0-windows10.0.19041.0 -c Release -r win-x64 --self-contained true -o $staging | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed." }
 
-    Write-Host "==> 3. Copying bundled backend into staging and cleaning temporary build output..." -ForegroundColor Cyan
+    Write-Host "==> Copying bundled backend into staging and cleaning temporary build output..." -ForegroundColor Cyan
     Copy-Item -LiteralPath $backendSrc -Destination (Join-Path $staging "OdysseusBackend.exe") -Force
     foreach ($tmpBuildDir in @("build-oneclick-ready", "dist-oneclick-ready")) {
         $p = Join-Path $repoRoot $tmpBuildDir
@@ -59,96 +69,70 @@ try {
         }
     }
 
-    Write-Host "==> 4. Compiling native uninstaller..." -ForegroundColor Cyan
-    & $csc /nologo /target:winexe "/out:$(Join-Path $staging 'Uninstall.exe')" "/win32icon:$iconPath" `
+    Write-Host "==> Compiling native uninstaller..." -ForegroundColor Cyan
+    & $csc /nologo /target:winexe "/out:$(Join-Path $staging 'Uninstall.exe')" "/win32icon:$iconPath" "/win32manifest:$manifest" `
         /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:Microsoft.CSharp.dll `
-        $uninstallCs
+        (Join-Path $installerDir "MauiUninstall.cs") | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "Compiling MauiUninstall.cs failed." }
 
-    Write-Host "==> 5. Compressing payload archive..." -ForegroundColor Cyan
+    foreach ($required in @("Odysseus.exe", "OdysseusBackend.exe", "odysseus.ico", "Uninstall.exe")) {
+        if (-not (Test-Path -LiteralPath (Join-Path $staging $required) -PathType Leaf)) {
+            throw "Missing '$required' in the staged app."
+        }
+    }
+
+    Write-Host "==> Compressing payload archive..." -ForegroundColor Cyan
+    $zip = Join-Path $work "payload.zip"
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     [System.IO.Compression.ZipFile]::CreateFromDirectory(
-        $staging,
-        $payloadZip,
-        [System.IO.Compression.CompressionLevel]::Optimal,
-        $false
-    )
+        $staging, $zip, [System.IO.Compression.CompressionLevel]::Optimal, $false)
 
-    Write-Host "==> 6. Compiling setup wizard stub..." -ForegroundColor Cyan
-    & $csc /nologo /target:winexe "/out:$stubExe" "/win32icon:$iconPath" `
-        /reference:System.Windows.Forms.dll /reference:System.Drawing.dll `
-        /reference:System.IO.Compression.dll /reference:System.IO.Compression.FileSystem.dll `
-        /reference:Microsoft.CSharp.dll `
-        $setupCs
-    if ($LASTEXITCODE -ne 0) { throw "Compiling MauiSetup.cs failed." }
+    # The hash in the name lets already-downloaded setups keep fetching the exact build they expect.
+    $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+    Remove-Item -Path (Join-Path $outDir "Odysseus-Payload-*.zip") -Force
+    Move-Item -LiteralPath $zip -Destination (Join-Path $outDir "Odysseus-Payload-$($hash.Substring(0, 12)).zip")
+}
 
-    Write-Host "==> 7. Assembling self-extracting Odysseus-Setup.exe (with SFX ZIP offsets)..." -ForegroundColor Cyan
-    if (Test-Path -LiteralPath $outputExe) {
-        Remove-Item -LiteralPath $outputExe -Force
+try {
+    if (-not $SetupOnly) { Build-Payload }
+
+    $payloads = @(Get-ChildItem -Path $outDir -Filter "Odysseus-Payload-*.zip")
+    if ($payloads.Count -ne 1) {
+        throw "Expected exactly one Odysseus-Payload-*.zip in $outDir, found $($payloads.Count)."
     }
-    $outStream = [IO.File]::Create($outputExe)
-    try {
-        $stubStream = [IO.File]::OpenRead($stubExe)
-        try { $stubStream.CopyTo($outStream) } finally { $stubStream.Dispose() }
-        $zipStream = [IO.File]::OpenRead($payloadZip)
-        try { $zipStream.CopyTo($outStream) } finally { $zipStream.Dispose() }
-    }
-    finally {
-        $outStream.Dispose()
-    }
+    $payload = $payloads[0]
+    $sha256 = (Get-FileHash -LiteralPath $payload.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
 
-    # Adjust Central Directory local header offsets and EOCD CD offset by stub length
-    # so .NET Framework ZipFile.OpenRead / ZipArchive reads the archive natively.
-    $pyAdjust = Join-Path $repoRoot "venv\Scripts\python.exe"
-    $adjustScript = @'
-import struct
-import sys
+    Write-Host "==> Compiling setup wizard..." -ForegroundColor Cyan
+    $payloadCs = Join-Path $work "SetupPayload.cs"
+    @"
+internal static class SetupPayload
+{
+    public static readonly PayloadInfo Info = new PayloadInfo
+    {
+        Url = "$ReleaseUrl/$($payload.Name)",
+        FileName = "$($payload.Name)",
+        Sha256 = "$sha256",
+        Size = $($payload.Length)L
+    };
+}
+"@ | Set-Content -LiteralPath $payloadCs -Encoding UTF8
 
-path = sys.argv[1]
-with open(path, "rb") as f:
-    data = bytearray(f.read())
-eocd = data.rfind(b"PK\x05\x06")
-if eocd < 0:
-    raise RuntimeError("ZIP EOCD signature not found")
-entries, cd_size, cd_off = struct.unpack_from("<HII", data, eocd + 10)
-stub = eocd - cd_size - cd_off
-if stub <= 0 or data[stub:stub + 4] != b"PK\x03\x04":
-    raise RuntimeError(f"Unexpected SFX stub offset: {stub}")
-pos = stub + cd_off
-for i in range(entries):
-    if data[pos:pos + 4] != b"PK\x01\x02":
-        raise RuntimeError(f"Invalid CD entry signature at {pos} (index {i})")
-    fl, el, cl = struct.unpack_from("<HHH", data, pos + 28)
-    (lh,) = struct.unpack_from("<I", data, pos + 42)
-    struct.pack_into("<I", data, pos + 42, lh + stub)
-    pos += 46 + fl + el + cl
-if pos != eocd:
-    raise RuntimeError(f"CD end mismatch: {pos} != {eocd}")
-struct.pack_into("<I", data, eocd + 16, cd_off + stub)
-with open(path, "wb") as f:
-    f.write(data)
-print(f"Patched {entries} CD entries + EOCD (stub_len={stub})")
-'@
-    $adjustScript | & $pyAdjust - $outputExe
-    if ($LASTEXITCODE -ne 0) { throw "Adjusting SFX ZIP offsets failed." }
+    & $csc /nologo /target:winexe /optimize+ /codepage:65001 "/out:$outputExe" `
+        "/win32icon:$iconPath" "/win32manifest:$manifest" "/lib:$framework,$(Join-Path $framework 'WPF')" `
+        "/resource:$(Join-Path $installerDir 'MauiSetup.xaml'),MauiSetup.xaml" "/resource:$iconPath,odysseus.ico" `
+        /reference:PresentationFramework.dll /reference:PresentationCore.dll /reference:WindowsBase.dll `
+        /reference:System.Xaml.dll /reference:System.IO.Compression.dll `
+        (Join-Path $installerDir "MauiSetup.cs") (Join-Path $installerDir "SetupCore.cs") $payloadCs
+    if ($LASTEXITCODE -ne 0) { throw "Compiling the setup wizard failed." }
 
-    Write-Host "==> 8. Verifying self-extracting archive..." -ForegroundColor Cyan
-    $archive = [System.IO.Compression.ZipFile]::OpenRead($outputExe)
-    try {
-        $names = @($archive.Entries | ForEach-Object { $_.FullName -replace '\\', '/' })
-        foreach ($required in @("Odysseus.exe", "OdysseusBackend.exe", "odysseus.ico", "Uninstall.exe")) {
-            if ($names -notcontains $required) {
-                throw "Verification failed: missing '$required' inside $outputExe"
-            }
-        }
-        Write-Host ("Verified {0} entries inside {1}" -f $names.Count, $outputExe) -ForegroundColor Green
-    }
-    finally {
-        $archive.Dispose()
+    $setupBytes = (Get-Item -LiteralPath $outputExe).Length
+    if ($setupBytes -gt $maxSetupBytes) {
+        throw "Odysseus-Setup.exe is $setupBytes bytes. Keep it under $maxSetupBytes so antivirus scanning cannot delay its window."
     }
 
-    $sizeMb = [math]::Round((Get-Item -LiteralPath $outputExe).Length / 1MB, 1)
-    Write-Host ("Built standalone setup wizard: {0} ({1} MB)" -f $outputExe, $sizeMb) -ForegroundColor Green
+    Write-Host ("Built {0} ({1:n0} KB)" -f $outputExe, ($setupBytes / 1KB)) -ForegroundColor Green
+    Write-Host ("Payload {0} ({1:n1} MB)" -f $payload.FullName, ($payload.Length / 1MB)) -ForegroundColor Green
 }
 finally {
     if (Test-Path -LiteralPath $work) {
