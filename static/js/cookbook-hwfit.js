@@ -287,17 +287,10 @@ export function _renderGpuToggles(system) {
   // visual highlight. Before this, _activeCount stayed undefined → no
   // gpu_count param sent → backend's fallback could rank against RAM on
   // mixed-resource boxes ("tightest" sorted by RAM instead of GPU).
-  //
-  // On boxes where total RAM > total VRAM, default to RAM (count=0) instead
-  // — RAM is the dominant pool so it's the better starting filter.
-  if (container._activeCount === undefined) {
-    const ramGb = Number(system.total_ram_gb) || 0;
-    const vramGb = Number(system.gpu_vram_gb) || 0;
-    if (ramGb > vramGb) {
-      container._activeCount = 0;
-    } else if (validCounts.length) {
-      container._activeCount = maxGpu;
-    }
+  // Default to the GPU/VRAM pool whenever a GPU is present. RAM stays
+  // available as an explicit filter for CPU-only ranking.
+  if (container._activeCount === undefined && validCounts.length) {
+    container._activeCount = maxGpu;
   }
   html += '<button class="hwfit-gpu-btn" data-count="0" title="CPU / RAM only">RAM</button>';
   const hasExplicitCount = typeof container._activeCount === 'number';

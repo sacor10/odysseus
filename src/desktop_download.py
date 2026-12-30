@@ -8,6 +8,7 @@ from pathlib import Path, PurePosixPath
 import httpx2
 from huggingface_hub import HfApi, hf_hub_download
 from huggingface_hub.utils import HFValidationError, validate_repo_id
+from src.desktop_local_models import find_local_desktop_model
 from src.desktop_setup import is_prohibited_desktop_model
 
 
@@ -53,29 +54,8 @@ def inspect_public_model(repo_id: str) -> dict:
     return {"repository": repo_id, "revision": info.sha, "license": license_name or "not specified", "files": files}
 
 
-def download_public_model(repo_id: str, revision: str, filename: str, models_dir: Path) -> Path:
-    info = inspect_public_model(repo_id)
-    if not revision or revision != info["revision"]:
-        raise ModelDownloadError("The repository changed. Inspect it again before downloading.")
-    selected = next((entry for entry in info["files"] if entry["name"] == filename), None)
-    if not selected:
-        raise ModelDownloadError("Select an available, supported model file.")
-    root = Path(models_dir)
-    root.mkdir(parents=True, exist_ok=True)
-    destination = root / repo_id.replace("/", "--")
-    destination.mkdir(exist_ok=True)
-    if not destination.resolve().is_relative_to(root.resolve()):
-        raise ModelDownloadError("The model download directory points outside the models folder.")
-    if shutil.disk_usage(destination).free < selected["size"]:
-        raise ModelDownloadError("There is not enough free disk space for the selected model.")
-    try:
-        path = Path(hf_hub_download(
-            repo_id=repo_id, filename=filename, revision=revision,
-            local_dir=destination, token=False,
-        ))
-    except (httpx2.HTTPError, OSError, RuntimeError, ValueError) as exc:
-        raise ModelDownloadError(f"Could not download the selected model: {exc}") from exc
-    if not path.resolve().is_relative_to(destination.resolve()) or not path.is_file():
+def _verify_model_file(path: Path, selected: dict) -> Path:
+    if not path.is_file():
         raise ModelDownloadError("The downloaded model is not in the expected directory.")
     if path.stat().st_size != selected["size"]:
         raise ModelDownloadError("The downloaded model size does not match the repository metadata.")
@@ -89,3 +69,42 @@ def download_public_model(repo_id: str, revision: str, filename: str, models_dir
     if digest.hexdigest() != selected["sha256"]:
         raise ModelDownloadError("The downloaded model hash does not match the repository metadata.")
     return path.resolve()
+
+
+def download_public_model(repo_id: str, revision: str, filename: str, models_dir: Path) -> Path:
+    info = inspect_public_model(repo_id)
+    if not revision or revision != info["revision"]:
+        raise ModelDownloadError("The repository changed. Inspect it again before downloading.")
+    selected = next((entry for entry in info["files"] if entry["name"] == filename), None)
+    if not selected:
+        raise ModelDownloadError("Select an available, supported model file.")
+    existing = find_local_desktop_model(repo_id=repo_id, filename=filename, models_dir=models_dir)
+    if existing:
+        try:
+            return _verify_model_file(Path(existing["path"]), selected)
+        except ModelDownloadError:
+            pass
+    root = Path(models_dir)
+    root.mkdir(parents=True, exist_ok=True)
+    destination = root / repo_id.replace("/", "--")
+    destination.mkdir(exist_ok=True)
+    if not destination.resolve().is_relative_to(root.resolve()):
+        raise ModelDownloadError("The model download directory points outside the models folder.")
+    destination_file = destination / filename
+    if destination_file.is_file():
+        try:
+            return _verify_model_file(destination_file, selected)
+        except ModelDownloadError:
+            pass
+    if shutil.disk_usage(destination).free < selected["size"]:
+        raise ModelDownloadError("There is not enough free disk space for the selected model.")
+    try:
+        path = Path(hf_hub_download(
+            repo_id=repo_id, filename=filename, revision=revision,
+            local_dir=destination, token=False,
+        ))
+    except (httpx2.HTTPError, OSError, RuntimeError, ValueError) as exc:
+        raise ModelDownloadError(f"Could not download the selected model: {exc}") from exc
+    if not path.resolve().is_relative_to(destination.resolve()):
+        raise ModelDownloadError("The downloaded model is not in the expected directory.")
+    return _verify_model_file(path, selected)

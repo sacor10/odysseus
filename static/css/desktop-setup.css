@@ -1,8 +1,19 @@
+/* The app shell locks html/body to the viewport and sets overscroll-behavior:
+   none. Body.setup-page grows with its content, so it is a scroll container
+   with nothing to scroll; overscroll-behavior:none then blocks wheel chaining
+   to html. Dragging the html scrollbar still works. Let the document scroll. */
+html:has(> body.setup-page) {
+  height: auto;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: auto;
+}
 body.setup-page {
   display: block;
   height: auto;
   min-height: 100vh;
-  overflow-y: auto;
+  overflow: visible;
+  overscroll-behavior: auto;
   margin: 0;
   background: #101520;
   color: #eef2fa;
@@ -85,3 +96,17 @@ body.setup-page > main .cookbook-trigger {
   font-weight: 600;
 }
 body.setup-page > main .cookbook-trigger:hover { background: #332732; }
+body.setup-page > main .existing-model-list { display: grid; gap: .6rem; margin: .75rem 0 0; }
+body.setup-page > main .existing-model {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem;
+  padding: .75rem .85rem;
+  background: #101520;
+  border: 1px solid #394d69;
+  border-radius: 6px;
+}
+body.setup-page > main .existing-model p { margin: 0; }
+body.setup-page > main .existing-model .existing-model-meta { color: #9aa8bf; font-size: .88rem; }
+body.setup-page > main .existing-model button { margin: 0; flex: 0 0 auto; }

@@ -1881,6 +1881,9 @@ function _rerenderCachedModels() {
       // creates a ScheduledTask (action=cookbook_serve), so the schedule
       // ends up in the existing Tasks UI for edit/delete/pause.
       panelHtml += `<span class="hwfit-serve-launch-group">`;
+      if (typeof window !== 'undefined' && typeof window.__odysseusSetupUseLocalModel === 'function') {
+        panelHtml += `<button type="button" class="cookbook-btn cookbook-run-btn hwfit-setup-use-local">Use in Setup</button>`;
+      }
       panelHtml += `<button class="cookbook-btn hwfit-serve-launch"><svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" style="vertical-align:-1px;margin-right:4px;flex-shrink:0;"><path d="M12 22c4.4 0 8-3.1 8-7.2 0-3.8-2.5-6.8-5.3-9.8.1 2.2-.5 3.8-1.8 5.2.1-3.5-1.2-6.1-3-8.2.1 4-5.9 7.4-5.9 12.8C4 18.9 7.6 22 12 22Z"></path></svg>Launch</button>`;
       // Chevron points DOWN because the schedule form opens beneath the
       // panel — the arrow signals the direction of motion, not menu state.
@@ -3406,6 +3409,15 @@ function _rerenderCachedModels() {
         panel._cleanupRuntimeReadiness?.();
       };
 
+      const setupUseBtn = panel.querySelector('.hwfit-setup-use-local');
+      if (setupUseBtn) {
+        setupUseBtn.addEventListener('click', () => {
+          if (typeof window.__odysseusSetupPickRepo === 'function') {
+            window.__odysseusSetupPickRepo(repo);
+          }
+        });
+      }
+
       // Launch button
       panel.querySelector('.hwfit-serve-launch').addEventListener('click', async (ev) => {
         const _launchBtn = ev.currentTarget;
@@ -3838,6 +3850,9 @@ function _rerenderCachedModels() {
             // in the Serve panel pre-filled with these settings (Edit button).
             const taskDisplayName = _serveTaskDisplayName(shortName, m, serveState);
             await _launchServeTask(taskDisplayName, repo, launchCmd, serveState, serveHost, { serverKey: serveServerKey, serverName: serveServerName, launchAnyway });
+            if (typeof window.__odysseusSetupPickRepo === 'function') {
+              window.__odysseusSetupPickRepo(repo);
+            }
           });
         } finally {
           _envState.env = origEnv;

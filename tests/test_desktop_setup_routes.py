@@ -50,6 +50,7 @@ def test_setup_status_reports_hardware_and_recommended_runtime(client, monkeypat
             "gpu_detected": True, "vulkan_recommended": True, "free_disk_gb": 100.0,
         },
     )
+    monkeypatch.setattr(setup_routes, "list_local_desktop_models", lambda models_dir: [])
     response = client.get("/api/desktop/setup")
     assert response.status_code == 200
     body = response.json()
@@ -58,6 +59,7 @@ def test_setup_status_reports_hardware_and_recommended_runtime(client, monkeypat
     assert body["recommended_runtime"] == "vulkan"
     assert body["hardware"]["gpu_name"] == "Test GPU"
     assert body["models_dir"].endswith("models")
+    assert body["local_models"] == []
 
 
 def test_setup_endpoints_reject_cross_origin_and_non_desktop(client, monkeypatch):

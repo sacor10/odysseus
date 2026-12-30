@@ -9,6 +9,7 @@ let endpointRevision = 0;
 let testedEndpointRevision = null;
 let hardwareInfo = null;
 let runtimeInitialized = false;
+let localModels = [];
 
 function message(text, error = false) {
   $('message').textContent = text;
@@ -63,8 +64,73 @@ function memoryFitHint(sizeBytes) {
   return '';
 }
 
+function matchingLocalModel(repoId, filename) {
+  const repo = String(repoId || '').trim();
+  const name = String(filename || '').split(/[/\\]/).pop();
+  if (!repo && !name) return null;
+  return localModels.find(model => {
+    if (name && model.name !== name) return false;
+    if (repo && model.repo_id !== repo) return false;
+    return true;
+  }) || null;
+}
+
+function useLocalModel(path) {
+  const cleaned = String(path || '').trim();
+  if (!cleaned) return;
+  $('source').value = 'local_file';
+  $('source').dispatchEvent(new Event('change'));
+  $('model-path').value = cleaned;
+  message('Using the model already on this computer. Install the runtime if needed, then start and verify the model.');
+}
+
+function renderLocalModels(status) {
+  localModels = Array.isArray(status.local_models) ? status.local_models : [];
+  const section = $('existing-models');
+  const list = $('existing-model-list');
+  list.replaceChildren();
+  if (!localModels.length) {
+    section.hidden = true;
+    return;
+  }
+  section.hidden = false;
+  for (const model of localModels) {
+    const row = document.createElement('div');
+    row.className = 'existing-model';
+    const text = document.createElement('div');
+    const title = document.createElement('p');
+    title.textContent = model.name || model.path;
+    const meta = document.createElement('p');
+    meta.className = 'existing-model-meta';
+    const size = typeof model.size === 'number' && model.size > 0
+      ? `${(model.size / 1024 ** 3).toFixed(2)} GiB`
+      : '';
+    meta.textContent = [model.repo_id, size, model.path].filter(Boolean).join(' · ');
+    text.append(title, meta);
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'primary';
+    button.textContent = 'Use this model';
+    button.addEventListener('click', () => useLocalModel(model.path));
+    row.append(text, button);
+    list.append(row);
+  }
+}
+
+function updateDownloadActions() {
+  const selected = $('download-file').value;
+  const existing = matchingLocalModel(inspectedModel && inspectedModel.repository, selected);
+  const already = Boolean(existing);
+  $('download-consent').closest('label').hidden = already;
+  $('download-model').hidden = already;
+  $('use-downloaded-model').hidden = !already;
+  $('download-model').disabled = !selected || already;
+  $('use-downloaded-model').disabled = !already;
+}
+
 function renderHardwareSummary(status) {
   hardwareInfo = status.hardware || null;
+  renderLocalModels(status);
   const parts = [];
   if (hardwareInfo) {
     if (typeof hardwareInfo.ram_gb === 'number') {
@@ -146,8 +212,12 @@ $('runtime-variant').addEventListener('change', () => {
 $('source').addEventListener('change', () => {
   const source = $('source').value;
   $('download-panel').hidden = source !== 'download';
-  $('file-panel').hidden = source !== 'local_file' && source !== 'download';
+  $('file-panel').hidden = source !== 'local_file' && source !== 'download' && source !== 'existing';
   $('endpoint-panel').hidden = source !== 'local_server' && source !== 'cloud';
+  if (source === 'existing') {
+    $('existing-models').hidden = localModels.length === 0;
+    $('existing-models').scrollIntoView({ block: 'nearest' });
+  }
   resetEndpointSelection();
   message('');
 });
@@ -161,6 +231,8 @@ $('repository').addEventListener('input', () => {
   $('download-file').replaceChildren(new Option('Inspect a repository first', ''));
   $('download-file').disabled = true;
   $('download-model').disabled = true;
+  $('download-model').hidden = false;
+  $('use-downloaded-model').hidden = true;
   $('model-info').textContent = '';
   $('model-card').hidden = true;
   $('download-consent').checked = false;
@@ -184,8 +256,29 @@ async function inspectRepository(signal) {
   $('model-info').textContent = `License reported by the model card: ${info.license}. Verify the terms before downloading.`;
   $('model-card').href = `https://huggingface.co/${info.repository}`;
   $('model-card').hidden = false;
+  const firstExisting = info.files
+    .map(file => matchingLocalModel(info.repository, file.name))
+    .find(Boolean);
+  if (firstExisting) {
+    const match = info.files.find(file => file.name === firstExisting.name);
+    if (match) $('download-file').value = match.name;
+    updateDownloadActions();
+    message('This model is already on this computer. Use the downloaded file instead of downloading it again.');
+    return;
+  }
+  updateDownloadActions();
   message('Choose a file and review its license before downloading.');
 }
+
+$('download-file').addEventListener('change', updateDownloadActions);
+$('use-downloaded-model').addEventListener('click', () => {
+  const existing = matchingLocalModel(inspectedModel && inspectedModel.repository, $('download-file').value);
+  if (!existing) {
+    message('The selected file is not on this computer. Download it first.', true);
+    return;
+  }
+  useLocalModel(existing.path);
+});
 
 $('inspect-model').addEventListener('click', () => run(inspectRepository));
 
@@ -203,12 +296,23 @@ async function openRealCookbook() {
       const cleaned = String(repo || '').trim();
       if (!cleaned) return;
       try { cookbook.close?.(); } catch {}
+      const existing = matchingLocalModel(cleaned, '');
+      if (existing) {
+        useLocalModel(existing.path);
+        return;
+      }
+      $('source').value = 'download';
+      $('source').dispatchEvent(new Event('change'));
       $('repository').value = cleaned;
       $('repository').dispatchEvent(new Event('input'));
       run(inspectRepository);
     };
+    window.__odysseusSetupUseLocalModel = (path) => {
+      try { cookbook.close?.(); } catch {}
+      useLocalModel(path);
+    };
     message('');
-    await cookbook.open({ tab: 'Search' });
+    await cookbook.open({ tab: localModels.length ? 'Serve' : 'Search' });
   } catch (error) {
     cookbookModulePromise = null;
     message(`Could not open Cookbook: ${error.message}`, true);

@@ -97,39 +97,11 @@ public sealed class OdysseusBackendService : IDisposable
 
         RaiseStatus($"Starting Odysseus backend on {url}...");
 
-        Process? proc = null;
-        JobObject? job = null;
-        try
-        {
-            job = new JobObject();
-            proc = new Process { StartInfo = startInfo, EnableRaisingEvents = true };
-            proc.OutputDataReceived += (_, e) => RecordLogLine(e.Data);
-            proc.ErrorDataReceived += (_, e) => RecordLogLine(e.Data);
-
-            if (!proc.Start())
-            {
-                throw new InvalidOperationException("Failed to start the Odysseus backend process.");
-            }
-
-            job.TryAssignProcess(proc);
-            proc.BeginOutputReadLine();
-            proc.BeginErrorReadLine();
-
-            lock (_sync)
-            {
-                _jobObject?.Dispose();
-                _jobObject = job;
-                _process = proc;
-                _port = port;
-                _baseUrl = url;
-            }
-        }
-        catch
-        {
-            proc?.Dispose();
-            job?.Dispose();
-            throw;
-        }
+        // First launch of the 180 MB onefile backend can take several seconds
+        // while Windows scans and unpacks it. Keep that off the UI thread so
+        // the desktop window stays responsive.
+        Process proc = await Task.Run(() => StartBackendProcess(startInfo, url, port), cancellationToken)
+            .ConfigureAwait(false);
 
         RaiseStatus("Waiting for Odysseus and local model server...");
 
@@ -177,6 +149,45 @@ public sealed class OdysseusBackendService : IDisposable
         throw new TimeoutException(
             $"Odysseus did not become ready at {url} within {StartupTimeout.TotalSeconds:0} seconds." +
             (string.IsNullOrWhiteSpace(tail) ? "" : $"\n\n{tail}"));
+    }
+
+    private Process StartBackendProcess(ProcessStartInfo startInfo, string url, int port)
+    {
+        Process? proc = null;
+        JobObject? job = null;
+        try
+        {
+            job = new JobObject();
+            proc = new Process { StartInfo = startInfo, EnableRaisingEvents = true };
+            proc.OutputDataReceived += (_, e) => RecordLogLine(e.Data);
+            proc.ErrorDataReceived += (_, e) => RecordLogLine(e.Data);
+
+            if (!proc.Start())
+            {
+                throw new InvalidOperationException("Failed to start the Odysseus backend process.");
+            }
+
+            job.TryAssignProcess(proc);
+            proc.BeginOutputReadLine();
+            proc.BeginErrorReadLine();
+
+            lock (_sync)
+            {
+                _jobObject?.Dispose();
+                _jobObject = job;
+                _process = proc;
+                _port = port;
+                _baseUrl = url;
+            }
+
+            return proc;
+        }
+        catch
+        {
+            proc?.Dispose();
+            job?.Dispose();
+            throw;
+        }
     }
 
     public string GetLogTail()

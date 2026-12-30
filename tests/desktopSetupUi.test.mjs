@@ -268,6 +268,93 @@ test('cookbook button opens real cookbook module and auto-inspects picked repo',
   assert.match(optionText, /Mistral-Nemo-Q4_K_M\.gguf/);
 });
 
+test('already downloaded models can be reused without another download', async t => {
+  const page = await setup(t, route => route.fulfill({ status: 404 }), {
+    setupStatus: {
+      runtime_installed: true,
+      local_models: [{
+        path: 'C:\\Users\\Test\\.cache\\huggingface\\hub\\models--owner--sample-gguf\\snapshots\\abc\\sample.gguf',
+        name: 'sample.gguf',
+        size: 8 * 1024 ** 3,
+        repo_id: 'owner/sample-gguf',
+        source: 'huggingface',
+      }],
+    },
+  });
+  await page.getByText('Models already on this computer').waitFor();
+  await page.getByRole('button', { name: 'Use this model' }).click();
+  assert.equal(await page.locator('#source').inputValue(), 'local_file');
+  assert.match(await page.locator('#model-path').inputValue(), /sample\.gguf$/);
+  assert.equal(await page.locator('#file-panel').isHidden(), false);
+});
+
+test('inspecting a repository offers the cached file instead of a download', async t => {
+  const page = await setup(
+    t,
+    route => route.fulfill({ status: 404 }),
+    {
+      initialSource: 'download',
+      setupStatus: {
+        runtime_installed: true,
+        local_models: [{
+          path: 'C:\\cache\\sample.gguf',
+          name: 'sample.gguf',
+          size: 8 * 1024 ** 3,
+          repo_id: 'owner/sample-gguf',
+          source: 'huggingface',
+        }],
+      },
+      routes: {
+        '/api/desktop/setup/model-info': route => route.fulfill({
+          json: {
+            repository: 'owner/sample-gguf',
+            revision: 'rev123',
+            license: 'apache-2.0',
+            files: [{ name: 'sample.gguf', size: 8 * 1024 ** 3, sha256: 'a'.repeat(64) }],
+          },
+        }),
+      },
+    },
+  );
+  await page.locator('#repository').fill('owner/sample-gguf');
+  await page.locator('#inspect-model').click();
+  await page.getByRole('button', { name: 'Use already downloaded model' }).waitFor();
+  assert.equal(await page.locator('#download-model').isHidden(), true);
+  await page.getByRole('button', { name: 'Use already downloaded model' }).click();
+  assert.equal(await page.locator('#model-path').inputValue(), 'C:\\cache\\sample.gguf');
+});
+
+test('welcome page wheel scrolling works with the real stylesheets', async t => {
+  const routes = {};
+  for (const [, path] of html.matchAll(/href="(\/static\/css\/[^"]+)"/g)) {
+    const body = fs.readFileSync(new URL(`..${path}`, import.meta.url), 'utf8');
+    routes[path] = route => route.fulfill({ contentType: 'text/css', body });
+  }
+  const page = await setup(t, route => route.fulfill({ status: 404 }), {
+    initialSource: 'download',
+    routes,
+  });
+  await page.setViewportSize({ width: 900, height: 520 });
+  await page.waitForFunction(() => document.styleSheets.length >= 22);
+  await page.evaluate(() => window.scrollTo(0, 0));
+  const before = await page.evaluate(() => document.documentElement.scrollHeight > document.documentElement.clientHeight);
+  assert.equal(before, true);
+  await page.mouse.move(450, 260);
+  await page.mouse.wheel(0, 600);
+  await page.waitForFunction(() => window.scrollY > 0 || document.documentElement.scrollTop > 0);
+});
+
+test('cookbook defaults to the GPU pool instead of RAM', () => {
+  const hwfit = fs.readFileSync(new URL('../static/js/cookbook-hwfit.js', import.meta.url), 'utf8');
+  assert.equal(hwfit.includes('ramGb > vramGb'), false);
+  assert.match(hwfit, /Default to the GPU\/VRAM pool whenever a GPU is present/);
+});
+
+test('desktop backend startup does not block the UI thread', () => {
+  const source = fs.readFileSync(new URL('../desktop-maui/OdysseusDesktop/Services/OdysseusBackendService.cs', import.meta.url), 'utf8');
+  assert.match(source, /await Task\.Run\(\(\) => StartBackendProcess/);
+});
+
 test('setup page loads the same stylesheet cascade as the app', () => {
   const index = fs.readFileSync(new URL('../static/index.html', import.meta.url), 'utf8');
   const hrefs = source => [...source.matchAll(/href="(\/static\/css\/[^"?]+)/g)].map(match => match[1]);

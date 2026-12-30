@@ -37,9 +37,15 @@
     <p>Choose a model to use for chat and agent tasks. Local use does not require an Odysseus account.</p>
     <p>Setup checks connectivity only. Answer quality and agent tool support depend on the chosen model and are not verified.</p>
     <p id="hardware-summary" class="info-box" hidden></p>
+    <section id="existing-models" hidden>
+      <h2>Models already on this computer</h2>
+      <p>These GGUF files are already downloaded. Use one of them instead of downloading it again.</p>
+      <div id="existing-model-list" class="existing-model-list"></div>
+    </section>
     <label for="source">Where is your model?</label>
     <select id="source">
       <option value="">Choose a source</option>
+      <option value="existing">Use a model already on this computer</option>
       <option value="download">Download a public model</option>
       <option value="local_file">Use a GGUF model file</option>
       <option value="local_server">Connect a local model server</option>
@@ -63,6 +69,7 @@
       <p>File size is only a minimum memory estimate. Additional RAM is required; compatibility and speed are not guaranteed. Fit labels are rough estimates only. The CPU runtime does not use a GPU.</p>
       <label class="check"><input id="download-consent" type="checkbox"> I reviewed the model card and approve this download.</label>
       <button id="download-model" type="button" disabled>Download selected model</button>
+      <button id="use-downloaded-model" type="button" class="primary" hidden>Use already downloaded model</button>
     </section>
 
     <section id="file-panel" hidden>

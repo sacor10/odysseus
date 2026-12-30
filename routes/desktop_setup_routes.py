@@ -15,6 +15,7 @@ from pydantic import BaseModel, StrictBool
 from core.middleware import require_admin
 from src.auth_helpers import is_direct_loopback_request
 from src.constants import DATA_DIR
+from src.desktop_local_models import list_local_desktop_models
 from src.desktop_setup import (
     DesktopSetup, DesktopSetupError, load_desktop_setup, save_desktop_setup,
     validate_desktop_setup,
@@ -80,6 +81,7 @@ def desktop_setup_status(request: Request):
         "recommended_runtime": "vulkan" if hardware.get("vulkan_recommended") else "cpu",
         "models_dir": str(models_dir),
         "hardware": hardware,
+        "local_models": list_local_desktop_models(models_dir),
     }
 
 

@@ -118,6 +118,7 @@ public partial class MainPage : ContentPage
 
             _webViewConfigured = true;
             _nativeWebView2 = wv2;
+            wv2.DefaultBackgroundColor = global::Windows.UI.Color.FromArgb(255, 17, 19, 24);
 
             string userDataFolder = Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),

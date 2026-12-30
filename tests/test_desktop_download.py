@@ -26,6 +26,7 @@ def repository(monkeypatch):
         seen.append((args, kwargs))
         return model
     monkeypatch.setattr(download, "HfApi", lambda: SimpleNamespace(model_info=model_info))
+    monkeypatch.setattr(download, "find_local_desktop_model", lambda **kwargs: None)
     return seen
 
 
@@ -79,3 +80,20 @@ def test_download_rejects_same_size_corrupt_content(repository, monkeypatch, tmp
     monkeypatch.setattr(download, "hf_hub_download", fake_download)
     with pytest.raises(download.ModelDownloadError, match="hash"):
         download.download_public_model("owner/model", "revision-1", "model.gguf", tmp_path)
+
+
+def test_download_reuses_an_existing_local_file(repository, monkeypatch, tmp_path):
+    digest = hashlib.sha256(b"gguf").hexdigest()
+    existing = tmp_path / "cached" / "model.gguf"
+    existing.parent.mkdir()
+    existing.write_bytes(b"gguf")
+    monkeypatch.setattr(
+        download, "find_local_desktop_model",
+        lambda **kwargs: {"path": str(existing), "name": "model.gguf", "size": 4, "repo_id": "owner/model"},
+    )
+    calls = []
+    monkeypatch.setattr(download, "hf_hub_download", lambda **kwargs: calls.append(kwargs))
+    path = download.download_public_model("owner/model", "revision-1", "model.gguf", tmp_path / "models")
+    assert path == existing.resolve()
+    assert calls == []
+    assert digest == hashlib.sha256(path.read_bytes()).hexdigest()

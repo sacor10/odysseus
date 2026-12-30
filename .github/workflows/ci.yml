@@ -42,7 +42,7 @@ jobs:
           python -m pip check
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Test setup, runtime, routing and local boundary
-        run: python -m pytest tests\test_desktop_download.py tests\test_desktop_setup.py tests\test_desktop_setup_routes.py tests\test_desktop_local_boundary.py tests\test_desktop_notification_logs.py tests\test_windows_runtime.py tests\test_windows_installer.py tests\test_windows_uninstaller.py tests\test_windows_bootstrap_lock.py tests\test_launcher.py tests\test_model_routes.py tests\test_builtin_mcp_bg_tasks.py tests\test_desktop_chat_context.py -q
+        run: python -m pytest tests\test_desktop_download.py tests\test_desktop_setup.py tests\test_desktop_setup_routes.py tests\test_desktop_local_models.py tests\test_desktop_local_boundary.py tests\test_desktop_notification_logs.py tests\test_windows_runtime.py tests\test_windows_installer.py tests\test_windows_uninstaller.py tests\test_windows_bootstrap_lock.py tests\test_launcher.py tests\test_model_routes.py tests\test_builtin_mcp_bg_tasks.py tests\test_desktop_chat_context.py -q
       - name: Test model and settings defaults
         run: |
           python -m pytest tests\test_model_defaults.py -q

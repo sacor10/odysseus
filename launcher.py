@@ -581,9 +581,25 @@ def _browse_desktop_model():
     root.withdraw()
     try:
         root.attributes("-topmost", True)
-        return filedialog.askopenfilename(
-            title="Select a GGUF model", filetypes=[("GGUF model", "*.gguf")]
-        )
+        initial_dir = None
+        try:
+            from src.constants import DATA_DIR
+            from src.desktop_local_models import huggingface_hub_dirs
+
+            models_dir = Path(DATA_DIR).parent / "models"
+            if models_dir.is_dir():
+                initial_dir = str(models_dir)
+            else:
+                for hub in huggingface_hub_dirs():
+                    if hub.is_dir():
+                        initial_dir = str(hub)
+                        break
+        except Exception:
+            initial_dir = None
+        options = {"title": "Select a GGUF model", "filetypes": [("GGUF model", "*.gguf")]}
+        if initial_dir:
+            options["initialdir"] = initial_dir
+        return filedialog.askopenfilename(**options)
     finally:
         root.destroy()
 
