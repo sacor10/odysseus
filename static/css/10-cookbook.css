@@ -4002,6 +4002,18 @@
   background: color-mix(in srgb, var(--red) 15%, transparent);
   color: var(--red); font-weight: 600; font-size: 8px;
 }
+.hwfit-tools, .hwfit-chat {
+  display: inline-block; padding: 0 4px; border-radius: 4px; margin-left: 4px;
+  font-weight: 600; font-size: 8px;
+}
+.hwfit-tools {
+  background: color-mix(in srgb, #50fa7b 18%, transparent);
+  color: #50fa7b;
+}
+.hwfit-chat {
+  background: color-mix(in srgb, var(--fg) 12%, transparent);
+  color: var(--fg-muted, var(--fg));
+}
 .hwfit-sort, .hwfit-quant { width: auto; min-width: 70px; flex-shrink: 0; }
 .hwfit-row-active { background: color-mix(in srgb, var(--red) 8%, transparent); }
 

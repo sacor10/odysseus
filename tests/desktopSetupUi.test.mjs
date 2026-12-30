@@ -268,23 +268,32 @@ test('cookbook button opens real cookbook module and auto-inspects picked repo',
   assert.match(optionText, /Mistral-Nemo-Q4_K_M\.gguf/);
 });
 
+test('model tool labels distinguish Ministral agent tools from chat-only names', async () => {
+  const { modelToolSupport } = await import('../static/js/modelTools.js');
+  assert.equal(modelToolSupport('Ministral-3-8B-Instruct-2512-Q4_K_M.gguf').label, 'Tools');
+  assert.equal(modelToolSupport('mistralai/Ministral-3-14B-Instruct-2512-GGUF').search, true);
+  assert.equal(modelToolSupport('google/gemma-3-4b-it-qat-q4_0-gguf').label, 'Chat');
+  assert.equal(modelToolSupport('some-unknown-model.gguf').tools, false);
+});
+
 test('already downloaded models can be reused without another download', async t => {
   const page = await setup(t, route => route.fulfill({ status: 404 }), {
     setupStatus: {
       runtime_installed: true,
       local_models: [{
-        path: 'C:\\Users\\Test\\.cache\\huggingface\\hub\\models--owner--sample-gguf\\snapshots\\abc\\sample.gguf',
-        name: 'sample.gguf',
+        path: 'C:\\Users\\Test\\.cache\\huggingface\\hub\\models--mistralai--Ministral-3-8B-Instruct-2512-GGUF\\snapshots\\abc\\Ministral-3-8B-Instruct-2512-Q4_K_M.gguf',
+        name: 'Ministral-3-8B-Instruct-2512-Q4_K_M.gguf',
         size: 8 * 1024 ** 3,
-        repo_id: 'owner/sample-gguf',
+        repo_id: 'mistralai/Ministral-3-8B-Instruct-2512-GGUF',
         source: 'huggingface',
       }],
     },
   });
   await page.getByText('Models already on this computer').waitFor();
+  assert.equal(await page.locator('.tool-badge').innerText(), 'Tools');
   await page.getByRole('button', { name: 'Use this model' }).click();
   assert.equal(await page.locator('#source').inputValue(), 'local_file');
-  assert.match(await page.locator('#model-path').inputValue(), /sample\.gguf$/);
+  assert.match(await page.locator('#model-path').inputValue(), /Ministral-3-8B-Instruct-2512-Q4_K_M\.gguf$/);
   assert.equal(await page.locator('#file-panel').isHidden(), false);
 });
 
@@ -342,6 +351,14 @@ test('welcome page wheel scrolling works with the real stylesheets', async t => 
   await page.mouse.move(450, 260);
   await page.mouse.wheel(0, 600);
   await page.waitForFunction(() => window.scrollY > 0 || document.documentElement.scrollTop > 0);
+});
+
+test('cookbook marks agent-tool models while browsing', () => {
+  const hwfit = fs.readFileSync(new URL('../static/js/cookbook-hwfit.js', import.meta.url), 'utf8');
+  const cookbook = fs.readFileSync(new URL('../static/js/cookbook.js', import.meta.url), 'utf8');
+  assert.match(hwfit, /modelToolSupport/);
+  assert.match(hwfit, /hwfit-tools/);
+  assert.match(cookbook, /option value="agent_tools">Agent tools/);
 });
 
 test('cookbook defaults to the GPU pool instead of RAM', () => {

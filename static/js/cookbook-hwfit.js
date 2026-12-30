@@ -36,6 +36,7 @@ import uiModule from './ui.js?v=20260916largetoolscroll1';
 import spinnerModule from './spinner.js';
 import { _loadTasks, _tmuxGracefulKill, _nextAvailablePort, _taskPort } from './cookbookRunning.js';
 import { openCookbookDependencies } from './cookbook-diagnosis.js';
+import { modelToolSupport } from './modelTools.js';
 
 // Map a serve-backend code (vllm / sglang / llamacpp / mlx) → the package name
 // the Dependencies API reports. Used to look up "is this backend installed
@@ -590,6 +591,9 @@ function _applyEngineFilter(models) {
 	      return text.includes('mlx-community/') || text.includes('mlx-community') || m?.mlx_only || m?.apple_ok;
 	    });
 	  }
+  if (useCase === 'agent_tools') {
+    out = out.filter(m => modelToolSupport(`${m?.name || ''} ${m?.quant_repo || ''} ${m?.repo_id || ''}`).tools);
+  }
   const want = document.getElementById('hwfit-engine')?.value || '';
   if (!want) return out;
   return out.filter(m => {
@@ -1461,6 +1465,8 @@ export function _hwfitRenderList(el, models) {
     const moeBadge = m.is_moe ? '<span class="hwfit-badge hwfit-moe">MoE</span>' : '';
     const imgBadge = m.is_image_gen ? '<span class="hwfit-badge" style="background:color-mix(in srgb, var(--red) 20%, transparent);color:var(--red);font-size:8px;padding:1px 4px;border-radius:3px;margin-left:4px;">IMG</span>' : '';
     const dlDot = (_cachedModelIds && (_cachedModelIds.has(m.name) || [..._cachedModelIds].some(id => id === m.name?.split('/').pop()))) ? '<span class="hwfit-dl-dot" title="Downloaded">\u25CF</span>' : '';
+    const toolInfo = modelToolSupport(`${m.name || ''} ${m.quant_repo || ''} ${m.repo_id || ''}`);
+    const toolBadge = `<span class="hwfit-badge ${toolInfo.tools ? 'hwfit-tools' : 'hwfit-chat'}" title="${esc(toolInfo.title)}">${esc(toolInfo.label)}</span>`;
     html += `<div class="hwfit-row" data-model="${esc(m.name)}">`;
     html += `<span class="hwfit-col hwfit-fit" style="color:${fitColor}">${esc(fitLabel)}</span>`;
     // Append quant to the title when it's not already in the repo name. The
@@ -1481,7 +1487,7 @@ export function _hwfitRenderList(el, models) {
         _quantSuffix = ` <span class="hwfit-name-quant" title="${esc(_quantTag)} — full storage format">(${esc(_display)})</span>`;
       }
     }
-    html += `<span class="hwfit-col hwfit-name">${modelLogo(m.name)}${esc(_short)}${_quantSuffix}${moeBadge}${imgBadge}${dlDot}</span>`;
+    html += `<span class="hwfit-col hwfit-name">${modelLogo(m.name)}${esc(_short)}${_quantSuffix}${moeBadge}${imgBadge}${toolBadge}${dlDot}</span>`;
     html += `<span class="hwfit-col hwfit-c-vram" title="Estimated loaded footprint for this quant/backend/context, including model weights and KV/runtime allowance.">${vramLabel}</span>`;
     html += `<span class="hwfit-col hwfit-c-params" title="Original total model parameters, not quantized storage size.">${esc(pcount)}</span>`;
     // Truncate the Quant cell to 9 chars + ellipsis so long tags like
@@ -1711,6 +1717,8 @@ export function _expandModelRow(row, modelData) {
   html += `<span class="hwfit-panel-badge">${esc(label)}</span>`;
   html += `<a href="${esc(hfUrl)}" target="_blank" rel="noopener" class="hwfit-panel-hf-link" title="View download source on HuggingFace">HF \u2197</a>`;
   html += `</div>`;
+  const toolInfo = modelToolSupport(`${modelData.name || ''} ${modelData.quant_repo || ''} ${setupRepo || ''}`);
+  html += `<div class="hwfit-panel-note">${esc(toolInfo.title)}</div>`;
   html += `<div class="hwfit-panel-actions">`;
   if (setupPick) {
     html += `<button class="cookbook-btn cookbook-run-btn hwfit-setup-pick-btn">Use in Setup</button>`;

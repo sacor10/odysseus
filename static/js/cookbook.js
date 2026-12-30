@@ -3232,6 +3232,7 @@ function _renderRecipes() {
   html += '<span class="hwfit-usecase-wrap">';
   html += '<select class="cookbook-field-input hwfit-usecase" id="hwfit-usecase" style="display:none;height:28px;">';
   html += '<option value="general" selected>Standard</option>';
+  html += '<option value="agent_tools">Agent tools</option>';
   html += '<option value="multimodal">Vision</option>';
   html += '<option value="image_gen">Image</option>';
   html += '<option value="trending">Trending</option></select>';

@@ -11,6 +11,28 @@ let hardwareInfo = null;
 let runtimeInitialized = false;
 let localModels = [];
 
+function modelToolSupport(name) {
+  const model = String(name || '').toLowerCase();
+  const noTools = ['deepseek-r1', 'gpt-oss', 'gemma-2', 'gemma2', 'gemma-3', 'gemma3'];
+  const tools = ['gpt-4', 'gpt-5', 'gpt-o', 'claude', 'gemini', 'gemma', 'qwen3', 'qwen35', 'qwen2.5', 'mixtral', 'mistral', 'ministral', 'llama-3.1', 'llama-3.2', 'llama-3.3', 'llama-4', 'llama3.1', 'llama3.2', 'llama3.3', 'llama4', 'minimax', 'kimi', 'yi-', 'phi-3', 'phi-4', 'command-r', 'glm-4', 'internlm', 'hermes', 'deepseek-v', 'deepseek-chat'];
+  if (!model || noTools.some(keyword => model.includes(keyword))) {
+    return { tools: false, label: 'Chat', title: 'Chat-only. Odysseus web search needs Agent mode, the web-search toggle, and a tool-capable model.' };
+  }
+  if (tools.some(keyword => model.includes(keyword))) {
+    return { tools: true, label: 'Tools', title: 'Odysseus can use Agent tools with this model, including web search. Switch to Agent and turn on the web-search toggle.' };
+  }
+  return { tools: false, label: 'Chat', title: 'No Agent-tool match for this name. Web search and other tools are less reliable.' };
+}
+
+function toolBadge(name) {
+  const info = modelToolSupport(name);
+  const badge = document.createElement('span');
+  badge.className = info.tools ? 'tool-badge tools' : 'tool-badge chat';
+  badge.title = info.title;
+  badge.textContent = info.label;
+  return badge;
+}
+
 function message(text, error = false) {
   $('message').textContent = text;
   $('message').style.color = error ? '#ffb8b8' : '#c5cede';
@@ -100,6 +122,7 @@ function renderLocalModels(status) {
     const text = document.createElement('div');
     const title = document.createElement('p');
     title.textContent = model.name || model.path;
+    title.append(' ', toolBadge(`${model.repo_id || ''} ${model.name || ''} ${model.path || ''}`));
     const meta = document.createElement('p');
     meta.className = 'existing-model-meta';
     const size = typeof model.size === 'number' && model.size > 0
@@ -248,7 +271,8 @@ async function inspectRepository(signal) {
   $('download-file').replaceChildren(new Option('Choose a model file', ''));
   for (const file of info.files) {
     const fit = memoryFitHint(file.size);
-    const label = `${file.name} (${(file.size / 1024 ** 3).toFixed(2)} GiB${fit ? ` — ${fit}` : ''})`;
+    const tools = modelToolSupport(`${info.repository} ${file.name}`);
+    const label = `${file.name} (${(file.size / 1024 ** 3).toFixed(2)} GiB${fit ? ` — ${fit}` : ''} — ${tools.label})`;
     $('download-file').add(new Option(label, file.name));
   }
   $('download-file').disabled = false;
