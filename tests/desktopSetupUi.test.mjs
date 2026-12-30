@@ -268,6 +268,16 @@ test('cookbook button opens real cookbook module and auto-inspects picked repo',
   assert.match(optionText, /Mistral-Nemo-Q4_K_M\.gguf/);
 });
 
+test('setup page loads the same stylesheet cascade as the app', () => {
+  const index = fs.readFileSync(new URL('../static/index.html', import.meta.url), 'utf8');
+  const hrefs = source => [...source.matchAll(/href="(\/static\/css\/[^"?]+)/g)].map(match => match[1]);
+  const appSheets = hrefs(index);
+  const setupSheets = hrefs(html);
+  assert.ok(appSheets.length > 0);
+  assert.deepEqual(setupSheets.slice(0, appSheets.length), appSheets);
+  assert.equal(setupSheets.at(-1), '/static/css/desktop-setup.css');
+});
+
 test('every control and link is readable with the real stylesheets', async t => {
   const routes = {};
   for (const [, path] of html.matchAll(/href="(\/static\/css\/[^"]+)"/g)) {
@@ -275,7 +285,7 @@ test('every control and link is readable with the real stylesheets', async t => 
     routes[path] = route => route.fulfill({ contentType: 'text/css', body });
   }
   const page = await setup(t, route => route.fulfill({ status: 404 }), { routes });
-  await page.waitForFunction(() => document.styleSheets.length >= 7);
+  await page.waitForFunction(() => document.styleSheets.length >= 22);
 
   const problems = await page.evaluate(() => {
     document.querySelectorAll('main [hidden]').forEach(element => { element.hidden = false; });
@@ -306,4 +316,65 @@ test('every control and link is readable with the real stylesheets', async t => 
     await page.setViewportSize({ width: 900, height: 1000 });
     await page.screenshot({ path: process.env.ODYSSEUS_SETUP_SHOT, fullPage: true });
   }
+});
+
+test('cookbook Launch controls are readable with the real stylesheets', async t => {
+  const routes = {};
+  for (const [, path] of html.matchAll(/href="(\/static\/css\/[^"]+)"/g)) {
+    const body = fs.readFileSync(new URL(`..${path}`, import.meta.url), 'utf8');
+    routes[path] = route => route.fulfill({ contentType: 'text/css', body });
+  }
+  const page = await setup(t, route => route.fulfill({ status: 404 }), { routes });
+  await page.waitForFunction(() => document.styleSheets.length >= 22);
+
+  const problems = await page.evaluate(() => {
+    const modal = document.querySelector('#cookbook-modal');
+    modal.classList.remove('hidden');
+    modal.querySelector('.cookbook-body').innerHTML = `
+      <div class="cookbook-group" data-backend-group="Serve">
+        <div class="admin-card">
+          <h2>Launch</h2>
+          <div style="display:flex;gap:4px;align-items:center;margin-top:4px;">
+            <select class="memory-sort-select" id="hwfit-cache-server" style="height:24px;">
+              <option>Local</option>
+            </select>
+            <span class="cookbook-sort-select-wrap">
+              <select class="memory-sort-select" id="serve-sort" style="height:24px;padding-left:24px;">
+                <option>Name</option>
+              </select>
+            </span>
+          </div>
+          <input type="text" class="memory-search-input" id="serve-search" placeholder="Search cached models…" />
+          <div class="doclib-grid hwfit-cached-list" id="hwfit-cached-list">
+            <div class="doclib-card memory-item">
+              <div class="doclib-card-title">Ministral-3-8B-Instruct-2512-GGUF</div>
+            </div>
+          </div>
+        </div>
+      </div>`;
+    const luminance = color => {
+      const [r, g, b] = color.match(/[\d.]+/g).slice(0, 3).map(Number).map(value => {
+        const c = value / 255;
+        return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+    const found = [];
+    for (const element of modal.querySelectorAll('select, input')) {
+      const style = getComputedStyle(element);
+      const room = element.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+      const needed = parseFloat(style.fontSize) * 1.2;
+      if (room < needed) found.push(`${element.id}: ${room}px of room for ${needed}px text`);
+      if (element.tagName === 'SELECT' && style.appearance !== 'none') {
+        found.push(`${element.id}: native select appearance clips the label`);
+      }
+    }
+    const panel = luminance(getComputedStyle(modal.querySelector('.modal-content')).backgroundColor);
+    const title = modal.querySelector('.doclib-card-title');
+    const text = luminance(getComputedStyle(title).color);
+    const contrast = (Math.max(text, panel) + 0.05) / (Math.min(text, panel) + 0.05);
+    if (contrast < 4.5) found.push(`model title contrast ${contrast.toFixed(1)}`);
+    return found;
+  });
+  assert.deepEqual(problems, []);
 });
