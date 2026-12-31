@@ -170,6 +170,20 @@ def test_archive_cannot_write_outside_install_dir(run, server, tmp_path):
     assert not (tmp_path / "evil.txt").exists()
 
 
+def test_uninstaller_compiles():
+    compiler = Path(os.environ["WINDIR"]) / "Microsoft.NET" / "Framework64" / "v4.0.30319" / "csc.exe"
+    out = Path(os.environ["TEMP"]) / f"OdysseusUninstall-{uuid.uuid4().hex}.exe"
+    try:
+        subprocess.run(
+            [str(compiler), "/nologo", "/target:winexe", f"/out:{out}",
+             "/reference:System.Windows.Forms.dll", "/reference:System.Drawing.dll",
+             "/reference:Microsoft.CSharp.dll", str(INSTALLER / "MauiUninstall.cs")],
+            check=True, capture_output=True, text=True,
+        )
+    finally:
+        out.unlink(missing_ok=True)
+
+
 def test_wizard_is_dpi_aware_and_keeps_payload_out_of_the_exe():
     manifest = (INSTALLER / "Setup.manifest").read_text(encoding="utf-8")
     assert "PerMonitorV2" in manifest

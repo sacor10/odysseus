@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Threading;
@@ -38,6 +39,44 @@ internal static class MauiUninstall
             return;
         }
 
+        string userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        string[] artifactDirs = new string[]
+        {
+            Path.Combine(userProfile, ".odysseus"),
+            Path.Combine(localAppData, "OdysseusDesktop"),
+            Path.Combine(localAppData, "Odysseus"),
+        };
+        List<string> existing = new List<string>();
+        foreach (string dir in artifactDirs)
+        {
+            if (Directory.Exists(dir))
+            {
+                existing.Add(dir);
+            }
+        }
+
+        bool deleteData = true;
+        if (existing.Count > 0)
+        {
+            DialogResult wipe = MessageBox.Show(
+                "Delete ALL Odysseus data and leftovers?\n\n" +
+                "This permanently removes your settings, sessions, downloaded models, " +
+                "the managed llama.cpp runtime, and the desktop cache:\n\n" +
+                String.Join("\n", existing.ToArray()) +
+                "\n\nModel files you imported from other folders are kept.\n\n" +
+                "Yes deletes everything. No keeps your data. Cancel stops the uninstall.",
+                "Delete Odysseus Data",
+                MessageBoxButtons.YesNoCancel,
+                MessageBoxIcon.Warning,
+                MessageBoxDefaultButton.Button1);
+            if (wipe == DialogResult.Cancel)
+            {
+                return;
+            }
+            deleteData = wipe == DialogResult.Yes;
+        }
+
         StopRunningProcesses(installDir);
 
         string startMenu = Path.Combine(
@@ -57,46 +96,35 @@ internal static class MauiUninstall
         {
         }
 
-        string userProfileData = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-            ".odysseus");
-        if (Directory.Exists(userProfileData))
-        {
-            DialogResult removeData = MessageBox.Show(
-                "Also delete your Odysseus data, settings, downloaded models, and managed runtime?\n\n" +
-                userProfileData,
-                "Remove Odysseus Data",
-                MessageBoxButtons.YesNo,
-                MessageBoxIcon.Warning,
-                MessageBoxDefaultButton.Button2);
-            if (removeData == DialogResult.Yes)
-            {
-                TryDeleteDirectory(userProfileData);
-            }
-        }
+        // The setup download cache is never user data, so it goes either way.
+        TryDeleteDirectory(Path.Combine(Path.GetTempPath(), "Odysseus-Setup"));
 
-        string webViewData = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "OdysseusDesktop");
-        if (Directory.Exists(webViewData))
+        if (deleteData)
         {
-            DialogResult removeCache = MessageBox.Show(
-                "Also delete the desktop WebView2 cache/profile?\n\n" +
-                webViewData,
-                "Remove Desktop Cache",
-                MessageBoxButtons.YesNo,
-                MessageBoxIcon.Question,
-                MessageBoxDefaultButton.Button2);
-            if (removeCache == DialogResult.Yes)
+            Cursor.Current = Cursors.WaitCursor;
+            try
             {
-                TryDeleteDirectory(webViewData);
+                foreach (string dir in existing)
+                {
+                    if (!TryDeleteDirectory(dir))
+                    {
+                        // A file was still locked; retry from a detached process once handles close.
+                        ScheduleDirectoryRemoval(dir);
+                    }
+                }
+            }
+            finally
+            {
+                Cursor.Current = Cursors.Default;
             }
         }
 
         ScheduleDirectoryRemoval(installDir);
 
         MessageBox.Show(
-            "Odysseus has been uninstalled.",
+            deleteData
+                ? "Odysseus has been uninstalled and all of its data was deleted."
+                : "Odysseus has been uninstalled. Your data was kept.",
             "Uninstall Odysseus",
             MessageBoxButtons.OK,
             MessageBoxIcon.Information);
@@ -163,18 +191,25 @@ internal static class MauiUninstall
         }
     }
 
-    private static void TryDeleteDirectory(string path)
+    private static bool TryDeleteDirectory(string path)
     {
-        try
+        for (int attempt = 0; attempt < 5; attempt++)
         {
-            if (Directory.Exists(path))
+            try
             {
+                if (!Directory.Exists(path))
+                {
+                    return true;
+                }
                 Directory.Delete(path, true);
+                return !Directory.Exists(path);
+            }
+            catch
+            {
+                Thread.Sleep(400);
             }
         }
-        catch
-        {
-        }
+        return !Directory.Exists(path);
     }
 
     private static void ScheduleDirectoryRemoval(string installDir)
