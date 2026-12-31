@@ -39,6 +39,13 @@ jobs:
         with:
           python-version: "3.12"
 
+      # build-windows-portable.ps1 prefers .\venv\Scripts\python.exe and falls
+      # back to the `py` launcher, which on the hosted image resolves to a
+      # newer Python without binary wheels for pinned deps (e.g. av). Pin the
+      # build to the setup-python interpreter via a repo venv.
+      - name: Create build venv
+        run: python -m venv .venv
+
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73  # v6.1.0
         with:
           dotnet-version: "10.0.x"
@@ -61,10 +68,11 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
           # Tag pushes use the tag name; a workflow_dispatch on a branch falls
           # back to the VERSION-derived desktop tag.
-          $tag = "${{ github.ref_name }}"
+          $tag = $env:REF_NAME
           if ($tag -notmatch '^v\d+\.\d+\.\d+-desktop$') {
             $v = (Get-Content VERSION -Raw).Trim()
             $tag = "v$v-desktop"
@@ -83,8 +91,9 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
-          $tag = "${{ github.ref_name }}"
+          $tag = $env:REF_NAME
           if ($tag -notmatch '^v\d+\.\d+\.\d+-desktop$') {
             $v = (Get-Content VERSION -Raw).Trim()
             $tag = "v$v-desktop"

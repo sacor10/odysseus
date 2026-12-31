@@ -1,7 +1,6 @@
 import os
 import subprocess
 import uuid
-import winreg
 from pathlib import Path
 
 import pytest
@@ -83,6 +82,8 @@ class SetupHarness {
 
 
 def _delete_test_reg_key(subkey: str) -> None:
+    import winreg
+
     try:
         winreg.DeleteKey(winreg.HKEY_CURRENT_USER, subkey)
     except FileNotFoundError:
@@ -96,6 +97,8 @@ def _delete_test_reg_key(subkey: str) -> None:
 
 @pytest.mark.skipif(os.name != "nt", reason="Uses the Windows .NET Framework compiler and registry")
 def test_setup_install_repair_and_conflict_lifecycle(tmp_path):
+    import winreg
+
     reg_key = rf"Software\OdysseusTest\{uuid.uuid4().hex}"
     install_dir = tmp_path / "app"
     other_dir = tmp_path / "other"

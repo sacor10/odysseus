@@ -1,7 +1,6 @@
 import os
 import subprocess
 import uuid
-import winreg
 from pathlib import Path
 
 import pytest
@@ -55,6 +54,8 @@ class Harness {
 
 
 def _delete_test_reg_key(subkey: str) -> None:
+    import winreg
+
     try:
         winreg.DeleteKey(winreg.HKEY_CURRENT_USER, subkey)
     except FileNotFoundError:
@@ -92,6 +93,8 @@ def test_uninstall_choices_select_only_requested_folders(tmp_path, delete_data, 
     [(False, False), (True, False), (False, True), (True, True)],
 )
 def test_uninstall_core_respects_data_model_choices_and_shortcuts(tmp_path, delete_data, delete_models):
+    import winreg
+
     reg_key = rf"Software\OdysseusTest\{uuid.uuid4().hex}"
     install_dir = tmp_path / "install"
     home = tmp_path / "home"
