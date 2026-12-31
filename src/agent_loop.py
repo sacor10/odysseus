@@ -21060,6 +21060,7 @@ async def stream_agent_loop(
     uploaded_files: Optional[List[Dict]] = None,
     workload: str = "foreground",
     external_untrusted_context_seen: bool = False,
+    approval_gate_bypassed: bool = False,
     delegated_credential: bool = False,
     exact_approval: Optional[ExactToolApproval] = None,
     client_runtime_context: Optional[Dict[str, Any]] = None,
@@ -21209,7 +21210,8 @@ async def stream_agent_loop(
             or messages_contain_external_untrusted_context(messages)
         ),
         approval_gate_bypassed=bool(
-            exact_approval and exact_approval.allow_remaining_actions
+            (exact_approval and exact_approval.allow_remaining_actions)
+            or (approval_gate_bypassed and not delegated_credential)
         ),
         delegated_credential=bool(delegated_credential),
     )

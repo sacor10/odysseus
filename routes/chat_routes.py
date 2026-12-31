@@ -2754,6 +2754,9 @@ def setup_chat_routes(
                 raise HTTPException(400, "temperature must be a number between 0 and 2")
         incognito = str(form_data.get("incognito", "")).lower() == "true"
         plan_mode = str(form_data.get("plan_mode") or (body or {}).get("plan_mode") or "").lower() == "true"
+        bypass_permissions = str(
+            form_data.get("bypass_permissions") or (body or {}).get("bypass_permissions") or ""
+        ).lower() == "true"
         chat_mode = str(form_data.get("mode", "")).lower()  # 'chat' or 'agent'
         client_runtime_context = None
         raw_client_runtime_context = (
@@ -4894,6 +4897,9 @@ def setup_chat_routes(
                         uploaded_files=ctx.uploaded_files,
                         defer_context_shaping=_foreground_policy.enabled,
                         external_untrusted_context_seen=external_untrusted_context_seen,
+                        approval_gate_bypassed=(
+                            bypass_permissions and chat_mode == "agent"
+                        ),
                         delegated_credential=_delegated_credential,
                         exact_approval=exact_tool_approval,
                         client_runtime_context=client_runtime_context,

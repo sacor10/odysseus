@@ -2644,6 +2644,10 @@ import { invalidateSettings } from './appConfig.js';
       }
       if (isAgentMode) {
         fd.append('allow_web_search', el('web-toggle').checked ? 'true' : 'false');
+        const _bypassPerms = el('bypass-permissions-toggle');
+        if (_bypassPerms && _bypassPerms.checked) {
+          fd.append('bypass_permissions', 'true');
+        }
       }
 	      if (!approvalForSend && el('research-toggle').checked) {
 	        fd.append('use_research', 'true');

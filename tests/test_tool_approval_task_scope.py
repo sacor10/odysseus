@@ -314,6 +314,43 @@ def test_deny_resolution_stream_is_control_only():
     assert "Denied the" not in "".join(chunks)
 
 
+def test_bypass_permissions_context_allows_gated_actions_without_lifting_policy():
+    bypassed = ToolRunSecurityContext(
+        external_untrusted_context_seen=True,
+        approval_gate_bypassed=True,
+    )
+    assert bypassed.decision_for("bash", "printf exact").allowed is True
+
+    # The toggle only skips the automatic approval gate; a delegated API-token
+    # run still cannot pick the bypass up from the context constructor.
+    delegated = ToolRunSecurityContext(
+        external_untrusted_context_seen=True,
+        approval_gate_bypassed=True,
+        delegated_credential=True,
+    )
+    delegated.observe_messages([])
+    assert delegated.approval_gate_bypassed is False
+
+
+def test_bypass_permissions_toggle_wires_the_agent_mode_gate():
+    root = Path(__file__).resolve().parents[1]
+    route = (root / "routes/chat_routes.py").read_text(encoding="utf-8")
+    agent = (root / "src/agent_loop.py").read_text(encoding="utf-8")
+    frontend = (root / "static/js/chat.js").read_text(encoding="utf-8")
+    app = (root / "static/app.js").read_text(encoding="utf-8")
+    index = (root / "static/index.html").read_text(encoding="utf-8")
+
+    assert '"bypass_permissions"' in route or "'bypass_permissions'" in route
+    assert "approval_gate_bypassed=(" in route
+    assert "bypass_permissions and chat_mode" in route
+    assert "approval_gate_bypassed: bool = False" in agent
+    assert "approval_gate_bypassed and not delegated_credential" in agent
+    assert "fd.append('bypass_permissions', 'true')" in frontend
+    assert "'bypass-permissions-toggle'" in app
+    assert 'id="bypass-toggle-btn"' in index
+    assert 'id="bypass-permissions-toggle"' in index
+
+
 def test_route_context_agent_frontend_and_cache_bust_wire_the_contract():
     root = Path(__file__).resolve().parents[1]
     route = (root / "routes/chat_routes.py").read_text(encoding="utf-8")

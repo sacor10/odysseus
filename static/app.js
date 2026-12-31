@@ -10,7 +10,7 @@ import modelsModule from './js/models.js';
 import ragModule from './js/rag.js';
 import presetsModule from './js/presets.js?v=20260908personaname1';
 import searchModule from './js/search.js';
-import chatModule from './js/chat.js?v=20261220chatmodefix1';
+import chatModule from './js/chat.js?v=20261231bypassperms1';
 import compareModule from './js/compare/index.js?v=20260909mobilepaneaddscroll1';
 import documentModule from './js/document.js?v=20260916docctx2';
 import searchChatModule from './js/search-chat.js';
@@ -1771,16 +1771,18 @@ function initializeEventListeners() {
   // but the user's explicit per-mode override is persisted and honored.
   const MODE_TOOLS = [
     { btnId: 'web-toggle-btn',  checkboxId: 'web-toggle',  stateKey: 'web' },
-    { btnId: 'bash-toggle-btn', checkboxId: 'bash-toggle', stateKey: 'bash' },
+    { btnId: 'bash-toggle-btn', checkboxId: 'bash-toggle', stateKey: 'bash', hideInChat: true },
+    { btnId: 'bypass-toggle-btn', checkboxId: 'bypass-permissions-toggle', stateKey: 'bypass', hideInChat: true, agentDefault: false },
   ];
 
   function _modeKey(stateKey, mode) { return `${stateKey}_${mode}`; }
 
-  function loadToolPref(stateKey, mode) {
+  function loadToolPref(stateKey, mode, agentDefault) {
     const state = loadToggleState();
     const key = _modeKey(stateKey, mode);
     if (Object.prototype.hasOwnProperty.call(state, key)) return !!state[key];
-    return mode === 'agent'; // default: ON in agent, OFF in chat
+    // Default: ON in agent, OFF in chat — unless the tool pins its own default.
+    return agentDefault !== undefined ? !!agentDefault : mode === 'agent';
   }
 
   function saveToolPref(stateKey, mode, value) {
@@ -1792,6 +1794,7 @@ function initializeEventListeners() {
   const TOOL_TOGGLE_TOAST_LABELS = {
     web: 'Web search',
     bash: 'Shell',
+    bypass: 'Bypass permissions',
   };
 
   function showToolToggleToast(stateKey, active) {
@@ -1837,18 +1840,19 @@ function initializeEventListeners() {
   }
 
   function applyModeToToggles(mode) {
-    MODE_TOOLS.forEach(({ btnId, checkboxId, stateKey }) => {
+    MODE_TOOLS.forEach((tool) => {
+      const { btnId, checkboxId, stateKey } = tool;
       const btn = el(btnId);
       if (!btn) return;
-      // Hide bash button in chat mode
-      if (mode === 'chat' && stateKey === 'bash') {
+      // Agent-only tools hide in chat mode.
+      if (mode === 'chat' && tool.hideInChat) {
         btn.style.display = 'none';
         return;
       }
       // Show buttons in agent mode (or for web toggle in any mode)
       btn.style.display = '';
       if (btn.style.display === 'none') return;
-      const on = loadToolPref(stateKey, mode);
+      const on = loadToolPref(stateKey, mode, tool.agentDefault);
       btn.classList.toggle('active', on);
       if (checkboxId) { const chk = el(checkboxId); if (chk) chk.checked = on; }
     });
@@ -1862,10 +1866,12 @@ function initializeEventListeners() {
     const state = loadToggleState();
     let currentMode = state.mode || 'chat';
 
-    // Immediately hide bash button in chat mode on page load
+    // Immediately hide agent-only tool buttons in chat mode on page load.
     if (currentMode === 'chat') {
-      const bashBtn = el('bash-toggle-btn');
-      if (bashBtn) bashBtn.style.display = 'none';
+      ['bash-toggle-btn', 'bypass-toggle-btn'].forEach((id) => {
+        const btn = el(id);
+        if (btn) btn.style.display = 'none';
+      });
     }
 
     function setMode(mode) {
@@ -1958,6 +1964,7 @@ function initializeEventListeners() {
   const _toolSplashes = {
     web: { role: 'Web Search', text: 'Searches the web for relevant information to include in the response. Results are fetched and summarized before the AI answers.' },
     bash: { role: 'Shell Access', text: 'Gives the AI access to a sandboxed shell for running commands, installing packages, and executing scripts. Use with caution.' },
+    bypass: { role: 'Bypass Permissions', text: 'Runs approval-gated actions without asking. Tool, workspace, and account restrictions still apply — only the "allow this task" prompts are skipped.' },
     builder: { role: 'Tool Builder', text: 'Create custom mini-apps and tools the AI can use. Describe what you need and the AI will build a tool you can reuse across conversations.' },
     research: { role: 'Deep Research', text: 'Multi-round web search with source analysis. Takes longer but produces comprehensive, well-sourced answers. Your next message will trigger a deep research cycle.' },
   };
@@ -1989,7 +1996,8 @@ function initializeEventListeners() {
     if (!btn) return;
     // Restore per-mode saved state for both Agent and Chat modes.
     const mode = (loadToggleState().mode) || 'chat';
-    const saved = loadToolPref(stateKey, mode);
+    const _entry = MODE_TOOLS.find(t => t.stateKey === stateKey);
+    const saved = loadToolPref(stateKey, mode, _entry && _entry.agentDefault);
     const chk = el(checkboxId);
     if (chk) chk.checked = saved;
     btn.classList.toggle('active', saved);
@@ -2014,6 +2022,7 @@ function initializeEventListeners() {
   }
   setupToggle('web-toggle-btn', 'web-toggle', 'web');
   setupToggle('bash-toggle-btn', 'bash-toggle', 'bash');
+  setupToggle('bypass-toggle-btn', 'bypass-permissions-toggle', 'bypass');
   try { workspaceModule.initWorkspace(); } catch (_) {}
 
   // Document editor toggle (special: uses module panel, not a checkbox)
