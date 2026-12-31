@@ -77,10 +77,10 @@ jobs:
             $v = (Get-Content VERSION -Raw).Trim()
             $tag = "v$v-desktop"
           }
-          gh release view $tag --repo $REPO 2>$null
+          gh release view $tag --repo $env:REPO 2>$null
           if ($LASTEXITCODE -ne 0) {
             $version = (Get-Content VERSION -Raw).Trim()
-            gh release create $tag --repo $REPO --draft `
+            gh release create $tag --repo $env:REPO --draft `
               --title "Odysseus Desktop v$version (Windows)" `
               --notes "Automated desktop release for $version."
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -99,10 +99,10 @@ jobs:
             $tag = "v$v-desktop"
           }
           $payload = (Get-Item "desktop-maui\dist\Odysseus-Payload-*.zip").FullName
-          gh release upload $tag $payload --repo $REPO --clobber
+          gh release upload $tag $payload --repo $env:REPO --clobber
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          gh release upload $tag "desktop-maui\dist\Odysseus-Setup.exe" --repo $REPO --clobber
+          gh release upload $tag "desktop-maui\dist\Odysseus-Setup.exe" --repo $env:REPO --clobber
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           # Publish only after both assets are on the release.
-          gh release edit $tag --repo $REPO --draft=false --latest
+          gh release edit $tag --repo $env:REPO --draft=false --latest
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

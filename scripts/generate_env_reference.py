@@ -408,6 +408,43 @@ VARIABLE_NOTES: dict[str, tuple[str, str, str]] = {
         "On Windows only, set truthy to let the Cookbook dependency probe shell out "
         "to `ollama list`. Ignored on other platforms, where the scan always runs.",
     ),
+    "ODYSSEUS_HEADLESS": (
+        "Deployment and first run", USER,
+        "Set truthy to run the server without opening a browser. The packaged "
+        "desktop shell sets this itself when it spawns the backend.",
+    ),
+    "ODYSSEUS_LOCAL_MODEL": (
+        "Deployment and first run", USER,
+        "Path to the local model the desktop launcher should start with, "
+        "overriding the model recorded by desktop setup.",
+    ),
+    "ODYSSEUS_REQUIRE_LOCAL_MODEL": (
+        "Deployment and first run", USER,
+        "On Windows desktop launches, requires a configured local model instead of "
+        "falling back to remote providers. Ignored on other platforms.",
+    ),
+    "ODYSSEUS_MODEL_START_TIMEOUT": (
+        "Deployment and first run", USER,
+        "Seconds the launcher waits for the local model server to accept requests. "
+        "Must be a number; non-numeric values abort startup.",
+    ),
+    "ODYSSEUS_ENABLE_DESKTOP_NPX_MCP": (
+        "Deployment and first run", USER,
+        "Set to 1 to let a desktop-local run start NPX-based MCP integrations. "
+        "Desktop-local runs skip them unless this is set.",
+    ),
+    "ODYSSEUS_DESKTOP_LOCAL": (
+        "Deployment and first run", INTERNAL,
+        "Sentinel the launcher sets to 1 for desktop-local runs; turns on the "
+        "desktop local boundary middleware and desktop model rules. Set by the "
+        "app itself, not by operators.",
+    ),
+    "ODYSSEUS_SOURCE_DESKTOP": (
+        "Deployment and first run", INTERNAL,
+        "Sentinel set by the packaged desktop shell and launch-windows.ps1 so a "
+        "source-tree run gets the same desktop auth and setup behavior as the "
+        "frozen build. Set by the app itself, not by operators.",
+    ),
 
     # -- Data directories and paths ----------------------------------------
     "ODYSSEUS_DATA_DIR": (
