@@ -1025,6 +1025,23 @@ export function _tmuxCmd(task, tmuxArgs) {
   return `tmux ${tmuxArgs} 2>/dev/null`;
 }
 
+function _windowsLogFollowCmd(task) {
+  const sid = String(task?.sessionId || '').replace(/[^A-Za-z0-9._-]/g, '');
+  const host = task?.remoteHost;
+  const done = 'DOWNLOAD_OK|DOWNLOAD_FAILED|=== Process exited with code';
+  const follow = (logPath) => (
+    `$log = ${logPath}; if (Test-Path $log) { Get-Content $log }; ` +
+    `if ((Test-Path $log) -and ((Get-Content $log -Raw) -match '${done}')) { exit 0 }; ` +
+    `Get-Content $log -Wait -ErrorAction SilentlyContinue | ForEach-Object { $_; if ($_ -match '${done}') { break } }`
+  );
+  if (host) {
+    const ps = follow(`'$env:TEMP\\odysseus-sessions\\${sid}.log'`).replace(/'/g, "''");
+    return `ssh ${_sshPrefix(_getPort(task))}${host} "powershell -NoProfile -Command '${ps}'"`;
+  }
+  const ps = follow(`(Join-Path $env:TEMP 'odysseus-tmux\\${sid}.log')`).replace(/'/g, "''");
+  return `powershell -NoProfile -Command '${ps}'`;
+}
+
 function _winSessionCmd(task, tmuxArgs) {
   const host = _taskRemoteHost(task);
   const sd = host ? '$env:TEMP\\odysseus-sessions' : '$env:TEMP\\odysseus-tmux';
@@ -2443,6 +2460,13 @@ export function _renderRunningTab() {
       }
       const startNow = el.querySelector('.cookbook-task-start-now');
       if (startNow) startNow.style.display = (task.type === 'download' && task.status === 'queued') ? '' : 'none';
+      const uptime = el.querySelector('.cookbook-task-uptime');
+      if (task.status === 'running' && (task.type === 'serve' || task.type === 'download')) {
+        if (uptime) uptime.style.display = '';
+      } else {
+        if (el._uptimeInterval) { clearInterval(el._uptimeInterval); el._uptimeInterval = null; }
+        if (uptime) { uptime.style.display = 'none'; uptime.textContent = ''; }
+      }
       const pre = el.querySelector('.cookbook-output-pre');
       if (pre && typeof task.output === 'string' && task.output && pre.textContent !== task.output) {
         const atBottom = (pre.scrollHeight - pre.scrollTop - pre.clientHeight) < 40;
@@ -2798,11 +2822,7 @@ export function _renderRunningTab() {
         }
         // ── Copy section ────────────────────────────────────────────
         if (_isWindows(task)) {
-          const host = task.remoteHost;
-          const sd = host ? '$env:TEMP\\odysseus-sessions' : '$env:TEMP\\odysseus-tmux';
-          const logCmd = host
-            ? `ssh ${_sshPrefix(_getPort(task))}${host} "powershell -Command \\"Get-Content '${sd}\\${task.sessionId}.log' -Wait\\""`
-            : `powershell -Command "Get-Content (Join-Path $env:TEMP 'odysseus-tmux\\${task.sessionId}.log') -Wait"`;
+          const logCmd = _windowsLogFollowCmd(task);
           items.push({ group: 'copy', label: 'Copy log cmd', action: 'copy-tmux', custom: () => {
             _copyText(logCmd);
           }});
