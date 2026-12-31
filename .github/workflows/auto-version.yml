@@ -14,6 +14,9 @@ on:
 
 permissions:
   contents: write
+  # Needed to dispatch desktop-release.yml: pushes made with GITHUB_TOKEN do
+  # not trigger tag-push workflows, so the build must be started explicitly.
+  actions: write
 
 concurrency:
   group: auto-version-${{ github.ref }}
@@ -78,3 +81,6 @@ jobs:
               --title "Odysseus Desktop v${VERSION} (Windows)" \
               --notes "Automated desktop release for ${VERSION}."
           fi
+          # The tag push above used GITHUB_TOKEN, which never triggers
+          # push-tag workflows — start the Windows build explicitly.
+          gh workflow run desktop-release.yml --repo "${REPO}" --ref "${TAG}"
