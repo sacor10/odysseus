@@ -114,7 +114,7 @@ _FAMILY_WORDS = {
     "email": r"\b(?:emails?|inbox|mailbox|mail|spam)\b",
     "search_browser": r"\b(?:search\s+(?:the\s+)?web|web|online|browse|browser|websites?|sites?|news|weather|youtube|arxiv|hugging\s*face)\b|https?://|\b\w+\.(?:com|org|net|io)\b",
     "shell_files": r"\b(?:files?|folders?|directory|shell|terminal|workspace|repo|repository|python|hostname|b?ssh|bash)\b",
-    "cookbook_admin": r"\b(?:cookbo{1,2}k|endpoints?|models?|servers?|settings|integrations?)\b",
+    "cookbook_admin": r"\b(?:cookbo{1,2}k|endpoints?|models?|servers?(?!\s+request\s+authority)|settings|integrations?)\b",
     "research": r"\bresearch\b",
     "contacts": r"\bcontacts?\b",
     "sessions": r"\b(?:sessions?|chats?|conversations?)\b",
@@ -394,6 +394,17 @@ _CONVERSATIONAL_FOLLOWUP = re.compile(
     r"what\s+else(?:\s+did\s+(?:it|this|that)\s+say)?|"
     r"what\s+(?:did|does)\s+(?:it|this|that)\s+say|"
     r"this|that|it|them|those|these)\b",
+    re.I,
+)
+# Corrections and path-confirmation turns continue the prior trusted request.
+# They often omit the original file/workspace nouns, so they must inherit
+# instead of dropping to an empty capability set.
+_CORRECTIVE_FOLLOWUP = re.compile(
+    r"^\s*(?:no+|nope)\b(?:\s*[,:]|\s+)(?:you|u)\b",
+    re.I,
+)
+_PATH_CONFIRMATION_FOLLOWUP = re.compile(
+    r"\b(?:confirm|verify|double[- ]check)\b[\s\S]{0,80}\b(?:target\s+)?paths?\b",
     re.I,
 )
 _CONTEXTUAL_STATE_LOOKUP = re.compile(
@@ -6257,7 +6268,10 @@ def requested_capabilities(message: str, history: Iterable = (), *, active_docum
                 if role == "user" and content != message:
                     families.update(requested_capabilities(content, rows[:index]))
                     break
-    if not families and (_has_action_signal(text) or _LOOKUP.search(text) or _CONVERSATIONAL_FOLLOWUP.search(text)):
+    if not families and (
+        _has_action_signal(text) or _LOOKUP.search(text) or _CONVERSATIONAL_FOLLOWUP.search(text)
+        or _CORRECTIVE_FOLLOWUP.search(text) or _PATH_CONFIRMATION_FOLLOWUP.search(text)
+    ):
         rows = list(history)
         for index in range(len(rows) - 1, -1, -1):
             row = rows[index]

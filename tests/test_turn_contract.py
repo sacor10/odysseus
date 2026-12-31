@@ -1606,6 +1606,20 @@ def test_followup_chain_current_message_and_expiration():
     assert requested_capabilities("Do that again", history) == {"unknown"}
 
 
+def test_coding_correction_followup_keeps_shell_file_family():
+    history = [
+        {"role": "user", "content": r"Please look at C:\source\odysseus to confirm the plan with specifics"},
+        {"role": "assistant", "content": "Since no workspace is explicitly set, I will assume the path."},
+    ]
+    assert requested_capabilities("No you Confirm Target Paths", history) == {"shell_files"}
+    assert requested_capabilities("Confirm Target Paths", history) == {"shell_files"}
+    history.append({"role": "user", "content": "No you Confirm Target Paths"})
+    assert requested_capabilities(
+        "get this into server request authority then", history
+    ) == {"shell_files"}
+    assert requested_capabilities("Thanks, that helps", history) == set()
+
+
 def test_active_context_does_not_expand_explicit_request():
     assert requested_capabilities("Shorten it", active_document=True) == {"documents"}
     assert requested_capabilities("Write reply", active_document=True) == {"documents"}

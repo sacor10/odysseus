@@ -89,6 +89,31 @@ def test_unknown_intent_has_no_generic_execution_floor():
     assert {g.tool for g in grant.grants} == {"ask_user", "update_plan"}
 
 
+def test_coding_correction_followup_keeps_file_inspection_authority():
+    history = [
+        {"role": "user", "content": r"Please look at C:\source\odysseus to confirm the plan with specifics"},
+        {"role": "assistant", "content": "Since no workspace is explicitly set, I will assume the path.",
+         "metadata": {"tool_events": [{"tool": "get_workspace", "exit_code": 0}]}},
+    ]
+    grant = create_request_authority(
+        "No you Confirm Target Paths", history=history, owner="alice", session_id="s",
+    )
+    assert grant.permits(ExactOperation.normalize("bash", r"ls C:\source\odysseus"))
+    assert grant.permits(ExactOperation.normalize("ls", '{"path":"C:\\\\source\\\\odysseus"}'))
+    assert grant.permits(ExactOperation.normalize("get_workspace", ""))
+    followup = create_request_authority(
+        "get this into server request authority then",
+        history=history + [
+            {"role": "user", "content": "No you Confirm Target Paths"},
+            {"role": "assistant", "content": "The exact operation is outside server request authority."},
+        ],
+        owner="alice", session_id="s",
+    )
+    assert followup.permits(ExactOperation.normalize("get_workspace", ""))
+    assert followup.permits(ExactOperation.normalize("bash", r"ls C:\source\odysseus"))
+    assert not followup.permits(ExactOperation.normalize("serve_model", "{}"))
+
+
 @pytest.mark.parametrize("metadata", [
     {"tool_events": [{"tool": "bash", "output": "pwd", "exit_code": 0}]},
     {"tool_events": [{"tool": "python", "output": "ready", "exit_code": 0}]},
