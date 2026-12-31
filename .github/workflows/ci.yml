@@ -19,7 +19,9 @@ jobs:
     name: Windows desktop contracts
     runs-on: windows-latest
     env:
-      ODYSSEUS_DATA_DIR: ${{ runner.temp }}\odysseus-desktop-ci
+      # The runner context is not allowed in job-level env; keep the isolated
+      # data dir inside the ephemeral workspace instead of runner.temp.
+      ODYSSEUS_DATA_DIR: ${{ github.workspace }}\odysseus-ci-data
       APP_PORT: "17029"
       AUTH_ENABLED: "true"
       PYTHONUTF8: "1"
