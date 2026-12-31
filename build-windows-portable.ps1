@@ -68,7 +68,8 @@ $dataArgs = @(
     "--add-data", "$PSScriptRoot\mcp_servers;mcp_servers",
     "--add-data", "$PSScriptRoot\services\hwfit\data;services/hwfit/data",
     "--add-data", "$PSScriptRoot\config;config",
-    "--add-data", "$PSScriptRoot\.env.example;.env.example"
+    "--add-data", "$PSScriptRoot\.env.example;.env.example",
+    "--add-data", "$PSScriptRoot\VERSION;."
 )
 
 $analysisDir = Join-Path ([System.IO.Path]::GetTempPath()) ("odysseus-build-" + [guid]::NewGuid().ToString("N"))

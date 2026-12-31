@@ -178,3 +178,5 @@ def test_wizard_is_dpi_aware_and_keeps_payload_out_of_the_exe():
     build = (INSTALLER.parent / "build-maui-setup.ps1").read_text(encoding="utf-8")
     assert "/win32manifest:$manifest" in build
     assert "$setupBytes -gt $maxSetupBytes" in build
+    assert 'Join-Path $repoRoot "VERSION"' in build
+    assert "v$version-desktop" in build

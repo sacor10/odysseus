@@ -15,13 +15,20 @@
 #>
 param(
     [switch]$SetupOnly,
-    [string]$ReleaseUrl = "https://github.com/sacor10/odysseus/releases/download/v1.0.3-desktop"
+    [string]$ReleaseUrl = ""
 )
 
 $ErrorActionPreference = "Stop"
 
 $mauiRoot = $PSScriptRoot
 $repoRoot = Split-Path -Parent $mauiRoot
+$version = (Get-Content -LiteralPath (Join-Path $repoRoot "VERSION") -Raw).Trim()
+if ($version -notmatch '^\d+\.\d+\.\d+$') {
+    throw "VERSION must be MAJOR.MINOR.PATCH, got '$version'"
+}
+if (-not $ReleaseUrl) {
+    $ReleaseUrl = "https://github.com/sacor10/odysseus/releases/download/v$version-desktop"
+}
 $csproj = Join-Path $mauiRoot "OdysseusDesktop\OdysseusDesktop.csproj"
 $installerDir = Join-Path $mauiRoot "installer"
 $manifest = Join-Path $installerDir "Setup.manifest"

@@ -102,8 +102,8 @@ jobs:
       - name: Read APP_VERSION + short sha
         id: ver
         run: |
-          v=$(grep -E '^APP_VERSION' src/constants.py | head -1 | sed -E 's/.*"([^"]+)".*/\1/')
-          [ -n "$v" ] || { echo "APP_VERSION not found"; exit 1; }
+          v=$(tr -d '[:space:]' < VERSION)
+          [ -n "$v" ] || { echo "VERSION not found"; exit 1; }
           echo "version=$v" >> "$GITHUB_OUTPUT"
           echo "short=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
       - name: Download digests

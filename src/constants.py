@@ -5,7 +5,21 @@ import subprocess
 
 from src.runtime_paths import get_app_root, get_default_data_dir
 
-APP_VERSION = "1.0.3"
+_APP_VERSION_FALLBACK = "1.0.3"
+
+
+def _load_app_version() -> str:
+    try:
+        with open(os.path.join(get_app_root(), "VERSION"), encoding="utf-8") as fh:
+            value = fh.read().strip()
+            if value:
+                return value
+    except OSError:
+        pass
+    return _APP_VERSION_FALLBACK
+
+
+APP_VERSION = _load_app_version()
 BUILTIN_SKILLS_DIR = os.path.join(get_app_root(), "resources", "skills")
 # Identifies the private maintainer-preview build without changing the public
 # application semver used by release and readiness checks. Keep the API/UI

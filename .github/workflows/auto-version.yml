@@ -1,0 +1,78 @@
+# Bump the public version, tag, and GitHub release when main moves forward.
+#
+# VERSION is the source of truth. A normal push whose current desktop tag
+# already points at an older commit gets a patch bump, then that new version
+# is tagged and released. The follow-up bump commit is ignored so the job
+# cannot loop.
+
+name: Auto version
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: auto-version-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: bump tag and release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: true
+
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97  # v7.0.0
+        with:
+          python-version: "3.12"
+
+      - name: Bump when the current desktop tag is already published
+        id: version
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          HEAD_MESSAGE: ${{ github.event.head_commit.message }}
+        run: |
+          git fetch --tags --force
+          if [ "$EVENT_NAME" = "push" ] && [[ "$HEAD_MESSAGE" == chore:\ auto\ version* ]]; then
+            version=$(python scripts/auto_version.py --sync)
+          elif python scripts/auto_version.py --needs-push-bump; then
+            version=$(python scripts/auto_version.py --bump)
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add VERSION src/constants.py desktop-maui/OdysseusDesktop/OdysseusDesktop.csproj desktop-maui/installer/MauiSetup.cs
+            git commit -m "chore: auto version ${version}"
+            git push origin HEAD:main
+          else
+            version=$(python scripts/auto_version.py --sync)
+          fi
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "tag=v${version}-desktop" >> "$GITHUB_OUTPUT"
+
+      - name: Create the desktop tag and release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.version.outputs.tag }}
+          VERSION: ${{ steps.version.outputs.version }}
+          REPO: ${{ github.repository }}
+        run: |
+          if git rev-parse -q --verify "refs/tags/${TAG}" >/dev/null; then
+            echo "Tag ${TAG} already exists"
+          else
+            git tag "${TAG}"
+            git push origin "refs/tags/${TAG}"
+          fi
+          if gh release view "${TAG}" --repo "${REPO}" >/dev/null 2>&1; then
+            echo "Release ${TAG} already exists"
+          else
+            # Keep the previous latest release until the setup assets are uploaded.
+            gh release create "${TAG}" --repo "${REPO}" \
+              --title "Odysseus Desktop v${VERSION} (Windows)" \
+              --notes "Automated desktop release for ${VERSION}."
+          fi
