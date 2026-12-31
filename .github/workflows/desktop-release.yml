@@ -1,0 +1,99 @@
+# Build and publish the Windows desktop release when a v*-desktop tag is pushed.
+#
+# auto-version.yml creates the tag and an empty DRAFT release on every main
+# push that moves VERSION forward. This workflow does the heavy half: it
+# checks out the tagged commit, runs the same build-maui-setup.ps1 used for
+# local releases, uploads the payload FIRST (the wizard exe downloads it),
+# then publishes the draft so /releases/latest resolves again.
+#
+# If the build fails the draft stays a draft, so the download link can never
+# point at a release with missing assets.
+
+name: Desktop release
+
+on:
+  push:
+    tags: ["v*-desktop"]
+  workflow_dispatch:
+
+# The job uploads release assets and publishes the draft.
+permissions:
+  contents: write
+
+concurrency:
+  group: desktop-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-publish:
+    name: Build payload + setup wizard and publish
+    runs-on: windows-latest
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97  # v7.0.0
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73  # v6.1.0
+        with:
+          dotnet-version: "10.0.x"
+
+      # MAUI Windows publish requires the maui-windows workload; the hosted
+      # image does not include it.
+      - name: Install MAUI Windows workload
+        run: dotnet workload install maui-windows
+
+      - name: Build setup wizard and payload
+        shell: pwsh
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File .\desktop-maui\build-maui-setup.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      # auto-version.yml creates the draft, but a hand-pushed tag may not have
+      # one yet — create it so the upload step below always has a target.
+      - name: Ensure the release exists
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          # Tag pushes use the tag name; a workflow_dispatch on a branch falls
+          # back to the VERSION-derived desktop tag.
+          $tag = "${{ github.ref_name }}"
+          if ($tag -notmatch '^v\d+\.\d+\.\d+-desktop$') {
+            $v = (Get-Content VERSION -Raw).Trim()
+            $tag = "v$v-desktop"
+          }
+          gh release view $tag --repo $REPO 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            $version = (Get-Content VERSION -Raw).Trim()
+            gh release create $tag --repo $REPO --draft `
+              --title "Odysseus Desktop v$version (Windows)" `
+              --notes "Automated desktop release for $version."
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+      - name: Upload release assets (payload first)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          $tag = "${{ github.ref_name }}"
+          if ($tag -notmatch '^v\d+\.\d+\.\d+-desktop$') {
+            $v = (Get-Content VERSION -Raw).Trim()
+            $tag = "v$v-desktop"
+          }
+          $payload = (Get-Item "desktop-maui\dist\Odysseus-Payload-*.zip").FullName
+          gh release upload $tag $payload --repo $REPO --clobber
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          gh release upload $tag "desktop-maui\dist\Odysseus-Setup.exe" --repo $REPO --clobber
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # Publish only after both assets are on the release.
+          gh release edit $tag --repo $REPO --draft=false --latest
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

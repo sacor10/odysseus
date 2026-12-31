@@ -71,8 +71,9 @@ jobs:
           if gh release view "${TAG}" --repo "${REPO}" >/dev/null 2>&1; then
             echo "Release ${TAG} already exists"
           else
-            # Draft until Odysseus-Setup.exe and the payload are uploaded.
-            # A published empty release becomes /releases/latest and 404s the download.
+            # Draft until desktop-release.yml builds the payload and setup
+            # wizard on the tag push and publishes it with assets. A published
+            # empty release becomes /releases/latest and 404s the download.
             gh release create "${TAG}" --repo "${REPO}" --draft \
               --title "Odysseus Desktop v${VERSION} (Windows)" \
               --notes "Automated desktop release for ${VERSION}."

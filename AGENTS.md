@@ -6,7 +6,9 @@ Do NOT make direct changes to local user settings, registry entries, shortcuts, 
 
 ## Auto version, then rebuild and publish `Odysseus-Setup.exe`
 
-`VERSION` is the public version. After any fix or code change in `C:\source\odysseus` (backend, frontend/setup UI, `launcher.py`, or `desktop-maui/`), bump the version when the current desktop tag already exists, stamp that version into the app and installer, then rebuild and publish a new GitHub Release so the one-click download link on `sacor.xyz` stays up to date:
+`VERSION` is the public version. **Pushing to `main` automates the whole release:** `.github/workflows/auto-version.yml` bumps `VERSION` when the current desktop tag is already behind `HEAD`, commits the stamps, pushes the `v<VERSION>-desktop` tag, and creates a draft release; `.github/workflows/desktop-release.yml` then checks out that tag on a Windows runner, runs `build-maui-setup.ps1`, uploads the payload first and the setup exe, and publishes the release as `latest`. If the CI build fails the draft stays unpublished, so `/releases/latest` never points at a release with missing assets.
+
+For local/manual releases (or when CI is unavailable):
 
 1. Auto-bump and stamp the version:
    ```powershell
@@ -37,7 +39,7 @@ Do NOT make direct changes to local user settings, registry entries, shortcuts, 
    curl.exe -fsIL https://github.com/sacor10/odysseus/releases/latest/download/Odysseus-Setup.exe
    ```
 
-A push to `main` also runs `.github/workflows/auto-version.yml`, which bumps `VERSION` when the current desktop tag is already behind `HEAD`, then creates the matching tag and release.
+A push to `main` also runs `.github/workflows/auto-version.yml`, which bumps `VERSION` when the current desktop tag is already behind `HEAD`, then creates the matching tag and draft release; the `v*-desktop` tag push triggers `.github/workflows/desktop-release.yml`, which builds and publishes it automatically. Watch the **Desktop release** workflow run after pushing — a failure leaves a draft release that must be rebuilt locally (steps above) or retried via `workflow_dispatch` on that workflow.
 
 ## Testing
 
