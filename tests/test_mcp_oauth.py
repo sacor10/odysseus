@@ -252,17 +252,22 @@ def test_redirect_base_override_is_documented():
 # in the same way.
 
 _LAUNCHERS = (
-    # file, the export, the uvicorn flag it has to agree with
-    ("start-macos.sh", 'export APP_PORT="$PORT"', '--port "$PORT"'),
-    ("build-macos-app.sh", 'export APP_PORT="$PORT"', '--port "$PORT"'),
-    ("launch-windows.ps1", "$env:APP_PORT = $Port", "--port $Port"),
+    # launcher script, the env export it must set, the file that turns that
+    # export into the bound port, and the marker proving it does
+    ("start-macos.sh", 'export APP_PORT="$PORT"', "start-macos.sh", '--port "$PORT"'),
+    ("build-macos-app.sh", 'export APP_PORT="$PORT"', "build-macos-app.sh", '--port "$PORT"'),
+    # launch-windows.ps1 delegates to launcher.py, which binds APP_PORT itself.
+    ("launch-windows.ps1", "$env:APP_PORT = $Port", "launcher.py", 'os.getenv("APP_PORT"'),
 )
 
 
 def test_launchers_export_the_port_they_serve_on():
-    for name, export, uvicorn_flag in _LAUNCHERS:
+    for name, export, consumer, marker in _LAUNCHERS:
         text = (_repo_root() / name).read_text(encoding="utf-8")
-        assert uvicorn_flag in text, f"{name}: launcher no longer passes {uvicorn_flag}"
+        consumer_text = (_repo_root() / consumer).read_text(encoding="utf-8")
+        assert marker in consumer_text, (
+            f"{consumer}: launcher no longer binds the exported port ({marker})"
+        )
         assert export in text, f"{name}: serves on a port the app cannot read back"
 
 

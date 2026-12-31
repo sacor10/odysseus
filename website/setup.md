@@ -386,7 +386,7 @@ powershell -ExecutionPolicy Bypass -File .\launch-windows.ps1
 ```
 
 For the development installer, model choices, runtime downloads, uninstall,
-and release limitations, see the [Windows guide](../README-WINDOWS-LOCAL-MISTRAL.md).
+and release limitations, see the [Windows guide](https://github.com/sacor10/odysseus/blob/main/README-WINDOWS-LOCAL-MISTRAL.md).
 The installer is unsigned and has not yet passed clean-Windows release gates.
 
 For a manually configured authenticated server instead:

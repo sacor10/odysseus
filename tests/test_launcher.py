@@ -637,7 +637,9 @@ def test_single_instance_lock_rejects_existing_launcher(monkeypatch):
     kernel32 = mock.Mock()
     kernel32.CreateMutexW = FakeFunction(123)
     kernel32.CloseHandle = close_handle
-    monkeypatch.setattr("ctypes.WinDLL", lambda *args, **kwargs: kernel32)
+    # ctypes.WinDLL only exists on Windows; the test simulates os.name == "nt",
+    # so create the attribute when running the suite on Linux/macOS.
+    monkeypatch.setattr("ctypes.WinDLL", lambda *args, **kwargs: kernel32, raising=False)
     monkeypatch.setattr("ctypes.get_last_error", lambda: 183)
     monkeypatch.setattr("launcher.os.name", "nt")
     monkeypatch.setattr("launcher._instance_mutex_handle", None)
