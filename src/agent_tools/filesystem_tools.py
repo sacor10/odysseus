@@ -16,9 +16,15 @@ _CODENAV_SKIP_DIRS = frozenset({
     ".git", ".hg", ".svn", "node_modules", "venv", ".venv", "__pycache__",
     ".mypy_cache", ".pytest_cache", ".ruff_cache", "dist", "build",
     ".next", ".cache", "site-packages", ".idea", ".tox",
+    # Game-engine and native build output trees: huge generated asset stores
+    # that code navigation never needs to inventory.
+    ".godot", "Library", "Temp", "obj", ".vs", ".gradle", "DerivedData",
 })
 _CODENAV_MAX_HITS = 200
 _CODENAV_MAX_LINE = 400
+# Enumeration and searching get separate budgets: the Python-side inventory
+# of a large tree used to consume the whole window before rg could start.
+_GREP_ENUM_TIMEOUT_SECONDS = 15
 _GREP_TIMEOUT_SECONDS = 20
 _GREP_STDERR_PREFIX = 20_000
 _STRUCTURED_DOCUMENT_SUFFIXES = frozenset({
@@ -993,7 +999,7 @@ class GrepTool:
 
             rg = shutil.which("rg")
             real_root = os.path.realpath(root)
-            deadline = time.monotonic() + _GREP_TIMEOUT_SECONDS
+            deadline = time.monotonic() + _GREP_ENUM_TIMEOUT_SECONDS
             base = real_root if os.path.isdir(real_root) else os.path.dirname(real_root)
             from src.agent_runtime.resource_binding import active_resource_operation
             bound = active_resource_operation()
@@ -1001,6 +1007,21 @@ class GrepTool:
                 bound.validate()
             files = []
             snapshot = _control_plane_snapshot()
+            ancestor_chains: dict = {}
+
+            def _dir_chain(directory: str):
+                # Every file in a directory shares the same ancestor identity
+                # chain; memoize it instead of re-statting each ancestor
+                # once per file.
+                chain = ancestor_chains.get(directory)
+                if chain is None:
+                    observed = os.stat(directory, follow_symlinks=False)
+                    parent = os.path.dirname(directory)
+                    chain = ((directory, (observed.st_dev, observed.st_ino)),)
+                    if parent != directory and _path_within(parent, base):
+                        chain += _dir_chain(parent)
+                    ancestor_chains[directory] = chain
+                return chain
 
             def check_deadline():
                 if time.monotonic() >= deadline:
@@ -1023,14 +1044,8 @@ class GrepTool:
                 info = os.stat(canonical, follow_symlinks=False)
                 if not os.path.isfile(canonical):
                     return
-                ancestors = []
                 parent = os.path.dirname(canonical)
-                while _path_within(parent, base):
-                    observed = os.stat(parent, follow_symlinks=False)
-                    ancestors.append((parent, (observed.st_dev, observed.st_ino)))
-                    if parent == base:
-                        break
-                    parent = os.path.dirname(parent)
+                ancestors = _dir_chain(parent) if _path_within(parent, base) else ()
                 files.append((canonical, (info.st_dev, info.st_ino), tuple(ancestors)))
                 if len(files) > 100_000:
                     raise ValueError("grep: enumeration limit exceeded; scan incomplete")
@@ -1072,6 +1087,9 @@ class GrepTool:
                 check_deadline()
             except (OSError, ValueError) as error:
                 return None, str(error) if str(error).startswith("grep:") else f"grep: {error}"
+            # Enumeration finished inside its own budget; the search phase
+            # (rg batches or the fallback worker) gets a fresh one.
+            deadline = time.monotonic() + _GREP_TIMEOUT_SECONDS
             descriptors = {record[0]: record for record in files}
             targets = list(descriptors)
             lines: list[str] = []
