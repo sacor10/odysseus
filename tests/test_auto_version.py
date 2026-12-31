@@ -18,6 +18,13 @@ from odysseus_version import (  # noqa: E402
 from auto_version import bump_if_released, needs_push_bump  # noqa: E402
 
 
+def test_auto_version_workflow_creates_draft_releases():
+    workflow = (ROOT / ".github" / "workflows" / "auto-version.yml").read_text(encoding="utf-8")
+    assert "gh release create" in workflow
+    assert "--draft" in workflow
+    assert "--latest" not in workflow
+
+
 def test_repo_version_stamps_match_version_file():
     version = read_version(ROOT)
     stamps = stamped_versions(ROOT)

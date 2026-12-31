@@ -29,7 +29,7 @@ Do NOT make direct changes to local user settings, registry entries, shortcuts, 
    }
    gh release upload $tag (Get-Item "C:\source\odysseus\desktop-maui\dist\Odysseus-Payload-*.zip").FullName --repo sacor10/odysseus
    gh release upload $tag "C:\source\odysseus\desktop-maui\dist\Odysseus-Setup.exe" --repo sacor10/odysseus --clobber
-   gh release edit $tag --repo sacor10/odysseus --latest
+   gh release edit $tag --repo sacor10/odysseus --draft=false --latest
    ```
    Skip the payload upload if that payload is already on the release. Keep previous payload assets so already-downloaded setups still work. Never embed the payload in the exe: Defender scans the whole file before the window can open (20-30 seconds).
 4. Verify the direct download URL returns HTTP `200` and matches the built file size:
