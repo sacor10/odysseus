@@ -14,7 +14,7 @@
 		<!-- Display name & identity -->
 		<ApplicationTitle>Odysseus</ApplicationTitle>
 		<ApplicationId>com.odysseus.desktop</ApplicationId>
-		<ApplicationDisplayVersion>1.0.18</ApplicationDisplayVersion>
+		<ApplicationDisplayVersion>1.0.19</ApplicationDisplayVersion>
 		<ApplicationVersion>1</ApplicationVersion>
 		<ApplicationIcon>odysseus.ico</ApplicationIcon>
 
