@@ -5,7 +5,7 @@ import subprocess
 
 from src.runtime_paths import get_app_root, get_default_data_dir
 
-_APP_VERSION_FALLBACK = "1.0.17"
+_APP_VERSION_FALLBACK = "1.0.18"
 
 
 def _load_app_version() -> str:
