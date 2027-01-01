@@ -2816,9 +2816,18 @@ def test_explicit_open_calendar_month_view_preserves_view():
 
 
 def test_explicit_open_calendar_month_names_and_years():
+    from datetime import datetime
+
+    try:
+        from src.user_time import user_timezone
+        this_year = datetime.now(user_timezone()).year
+    except Exception:
+        this_year = datetime.now().year
+    next_year = this_year + 1
+
     assert al._parse_explicit_open_panel_request("open calendar december") == (
         "ui_control",
-        "open_panel calendar month 2026-12",
+        f"open_panel calendar month {this_year}-12",
     )
     assert al._parse_explicit_open_panel_request("open calendar October 2028") == (
         "ui_control",
@@ -2830,15 +2839,15 @@ def test_explicit_open_calendar_month_names_and_years():
     )
     assert al._parse_explicit_open_panel_request("open calendar next year october") == (
         "ui_control",
-        "open_panel calendar month 2027-10",
+        f"open_panel calendar month {next_year}-10",
     )
     assert al._parse_explicit_open_panel_request("open calendar october next year") == (
         "ui_control",
-        "open_panel calendar month 2027-10",
+        f"open_panel calendar month {next_year}-10",
     )
     assert al._parse_explicit_open_panel_request("open calendar next year") == (
         "ui_control",
-        "open_panel calendar year 2027-01",
+        f"open_panel calendar year {next_year}-01",
     )
 
 

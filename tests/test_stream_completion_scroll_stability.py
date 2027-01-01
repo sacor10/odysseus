@@ -100,7 +100,7 @@ def test_large_tool_scroll_fix_is_served_under_a_fresh_chat_module_key():
     assert app_match.group(1) != "20260929csssplit"
     assert f"/static/app.js?v={app_match.group(1)}" in service_worker
     assert "sw.js?v=20261221localreadiness" in index
-    assert "const CACHE_NAME = 'odysseus-v665-local-llama-readiness';" in service_worker
+    assert "const CACHE_NAME = 'odysseus-v666-update-channel';" in service_worker
 
 
 def test_stream_completion_does_not_focus_behind_open_document():

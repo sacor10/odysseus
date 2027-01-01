@@ -34,6 +34,19 @@ def _collect(gen):
     return asyncio.run(_run())
 
 
+# stream_agent_loop probes the host containment boundary when the caller does
+# not declare one; these routing fixtures use a synthetic workspace, so they
+# declare an available native execution capability instead.
+_NATIVE_EXECUTION_CONTEXT = {
+    "native_execution": {
+        "available": True,
+        "shell": True,
+        "python": True,
+        "mechanism": "test",
+    },
+}
+
+
 def test_visible_response_text_for_save_collapses_duplicate_done():
     assert chat_routes._visible_response_text_for_save("\u2063Done.Done.") == "Done."
     assert chat_routes._visible_response_text_for_save("Done. Done.") == "Done."
@@ -2509,6 +2522,7 @@ def test_late_agent_fallback_records_each_round_and_stays_pinned(monkeypatch):
             max_rounds=4,
             relevant_tools={"bash"},
             workspace="/workspace",
+            client_runtime_context=_NATIVE_EXECUTION_CONTEXT,
             fallbacks=[backup],
             fallback_statuses=FOREGROUND_AVAILABILITY_STATUSES,
             fallback_on_empty=False,
@@ -2617,6 +2631,7 @@ def test_agent_terminal_later_round_error_stops_after_completed_tool(
             max_rounds=3,
             relevant_tools={"bash"},
             workspace="/workspace",
+            client_runtime_context=_NATIVE_EXECUTION_CONTEXT,
             fallback_statuses=FOREGROUND_AVAILABILITY_STATUSES,
             fallback_on_empty=False,
             _is_teacher_run=True,
@@ -3040,6 +3055,7 @@ def test_agent_metrics_attribute_usage_to_each_answering_route(monkeypatch):
         max_rounds=3,
         relevant_tools={"bash"},
         workspace="/workspace",
+        client_runtime_context=_NATIVE_EXECUTION_CONTEXT,
         fallbacks=[backup],
         route_descriptors=[
             {"endpoint_id": "paid", "endpoint_label": "Paid", "endpoint_cost_tracked": True},
@@ -3224,6 +3240,7 @@ def test_force_answer_recovery_persists_and_bills_pinned_fallback_route(
         max_rounds=6,
         relevant_tools={"bash"},
         workspace="/workspace",
+        client_runtime_context=_NATIVE_EXECUTION_CONTEXT,
         fallbacks=[backup],
         route_descriptors=[
             {
@@ -3316,6 +3333,7 @@ def test_agent_terminal_retains_completed_paid_fallback_usage(monkeypatch):
         max_rounds=3,
         relevant_tools={"bash"},
         workspace="/workspace",
+        client_runtime_context=_NATIVE_EXECUTION_CONTEXT,
         fallbacks=[backup],
         route_descriptors=[
             {"endpoint_id": "local", "endpoint_label": "Local", "endpoint_cost_tracked": False},
@@ -3516,6 +3534,7 @@ def test_agent_fallback_request_uses_candidate_context_budget(
             max_rounds=2,
             relevant_tools={"bash"},
             workspace="/workspace",
+            client_runtime_context=_NATIVE_EXECUTION_CONTEXT,
             fallbacks=[backup],
             fallback_statuses=FOREGROUND_AVAILABILITY_STATUSES,
             fallback_on_empty=False,

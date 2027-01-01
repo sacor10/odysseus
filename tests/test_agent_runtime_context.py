@@ -117,6 +117,12 @@ def test_unattended_native_runtime_hides_ask_user_from_model(monkeypatch):
                 "surface": "odysseus-native",
                 "terminal_agent": True,
                 "unattended_mode": True,
+                "native_execution": {
+                    "available": True,
+                    "shell": True,
+                    "python": True,
+                    "mechanism": "test",
+                },
             },
         )
     )
@@ -156,6 +162,12 @@ def test_native_cook_mode_hides_ask_user_without_redundant_flag(monkeypatch):
                 "surface": "odysseus-native",
                 "terminal_agent": True,
                 "interaction_mode": "cook",
+                "native_execution": {
+                    "available": True,
+                    "shell": True,
+                    "python": True,
+                    "mechanism": "test",
+                },
             },
         )
     )

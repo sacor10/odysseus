@@ -1003,6 +1003,23 @@ described as a switch that turns something off, the read rejects `0`, `false`,
 `no` and `off` and treats everything else as on. The `Default` column is the
 value the code falls back to when the variable is unset, quoted from the source."""
 
+EXTRA_SECTIONS = """## Native execution containment
+
+Native model-controlled commands require filesystem, process-tree and wall-clock
+containment. Linux/Docker use a functional bubblewrap mount/PID namespace.
+Packaged Windows builds use the bundled trusted `OdysseusContainment.exe`
+AppContainer launcher plus a Job Object for Python. Git Bash cannot create its
+MSYS kernel namespace inside AppContainer, so native agent Bash remains disabled
+on Windows instead of running outside the boundary.
+
+This is a capability probe, not an environment variable or a security downgrade
+switch. On hosts where the required dimensions cannot be established,
+Odysseus does not offer the execution tools and marks a containment failure as
+`executed: false`. Workspace file tools remain available. Do not switch the
+runtime to report-only mode to recover shell access; that would permit an
+uncontained model command.
+"""
+
 HOW_SECTION = """The generator walks the Python sources under {roots} and finds
 reads three ways, because no single pattern covers the codebase:
 
@@ -1161,6 +1178,8 @@ def render(variables: dict[str, Variable], naive: set[str]) -> str:
               "either a no-op or a way to break something quietly."]
     lines += _sections(variables, INTERNAL)
     lines += [
+        "",
+        EXTRA_SECTIONS.rstrip("\n"),
         "",
         "## How this page is generated",
         "",

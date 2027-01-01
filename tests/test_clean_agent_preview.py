@@ -10,6 +10,17 @@ from src.clean_agent_preview import conversation, readonly_call, preview_call_al
 from src.tool_capabilities import capabilities_for_tool
 
 
+# stream_preview probes the host containment boundary when the caller does not
+# declare one; these fixtures use synthetic workspaces, so they declare an
+# available native execution capability instead of depending on the host.
+_NATIVE_EXECUTION = {
+    "available": True,
+    "shell": True,
+    "python": True,
+    "mechanism": "test",
+}
+
+
 def test_native_python_write_command_counts_as_successful_write_effect():
     assert execution_has_write_effect(
         "python",
@@ -1212,6 +1223,7 @@ async def test_binary_artifact_completion_requests_python_not_text_writer(monkey
         client_runtime_context={
             'surface': 'odysseus-native', 'terminal_agent': True,
             'unattended_mode': True,
+            'native_execution': _NATIVE_EXECUTION,
             'completion_requirements': {
                 'required_artifacts': ['/workspace/output.png'],
             },
@@ -5192,6 +5204,7 @@ async def test_native_shell_evidence_cannot_finish_with_required_artifact_missin
         client_runtime_context={
             'surface': 'odysseus-native', 'terminal_agent': True,
             'unattended_mode': True,
+            'native_execution': _NATIVE_EXECUTION,
             'completion_requirements': {'required_artifacts': ['/workspace/output.html']},
         }, max_rounds=4,
     )]
@@ -5797,6 +5810,7 @@ async def test_native_stream_reserves_remaining_budget_for_required_artifact(mon
         client_runtime_context={
             "surface": "odysseus-native", "terminal_agent": True,
             "unattended_mode": True,
+            "native_execution": _NATIVE_EXECUTION,
             "completion_requirements": {"required_artifacts": ["/tmp_workspace/results"]},
         }, max_rounds=32,
     )]
@@ -5912,6 +5926,7 @@ async def test_native_stream_reserves_wall_time_for_required_artifact(monkeypatc
         client_runtime_context={
             "surface": "odysseus-native", "terminal_agent": True,
             "unattended_mode": True,
+            "native_execution": _NATIVE_EXECUTION,
             "agent_wall_time_seconds": 600,
             "artifact_completion_reserve_seconds": 180,
             "completion_requirements": {"required_artifacts": ["/tmp_workspace/results"]},
@@ -6985,6 +7000,7 @@ async def test_native_stream_redirects_repeated_filename_image_inference(monkeyp
         client_runtime_context={
             'surface': 'odysseus-native', 'terminal_agent': True,
             'unattended_mode': True,
+            'native_execution': _NATIVE_EXECUTION,
         }, max_rounds=6,
     )]
 
@@ -7190,6 +7206,7 @@ async def test_native_stream_marks_masked_shell_pipeline_failure_as_error(monkey
         client_runtime_context={
             'surface': 'odysseus-native', 'terminal_agent': True,
             'unattended_mode': True,
+            'native_execution': _NATIVE_EXECUTION,
         }, max_rounds=4,
     )]
 

@@ -4,7 +4,7 @@
 // release channel on its own interval — and shows a one-time toast with a
 // Download action when a newer desktop release exists.
 // ============================================
-import { showToast } from './ui.js';
+import { showToast } from './ui.js?v=20260916largetoolscroll1';
 
 const FIRST_CHECK_MS = 20 * 1000;
 const POLL_MS = 30 * 60 * 1000;

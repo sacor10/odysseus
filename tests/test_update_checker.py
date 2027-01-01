@@ -116,6 +116,7 @@ def test_refresh_keeps_last_good_result_on_error(monkeypatch, tmp_path):
     state_path = tmp_path / "update-check.json"
     monkeypatch.setattr(uc, "_STATE_PATH", str(state_path))
     monkeypatch.setattr(uc, "_CHANNEL", "desktop")
+    monkeypatch.setattr(uc, "APP_VERSION", "1.0.16")
 
     class FakeResponse:
         def raise_for_status(self):

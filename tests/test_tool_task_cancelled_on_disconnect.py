@@ -74,6 +74,14 @@ def test_tool_task_cancelled_on_generator_close(monkeypatch):
             max_rounds=2,
             relevant_tools={"bash"},
             workspace="/workspace",
+            client_runtime_context={
+                "native_execution": {
+                    "available": True,
+                    "shell": True,
+                    "python": True,
+                    "mechanism": "test",
+                },
+            },
         )
         saw_tool_start = False
         saw_tool_progress = False

@@ -65,6 +65,21 @@ def _patch_common(monkeypatch):
     async def _fake_exec(block, *a, **k):
         return (block.tool_type, {"output": "ok", "exit_code": 0})
     monkeypatch.setattr(al, "execute_tool_block", _fake_exec, raising=False)
+    # These fixtures never spawn real commands; report native execution as
+    # available so the containment capability gate does not strip bash/python
+    # from the offered tool set on hosts without a working sandbox.
+    from src import containment
+    monkeypatch.setattr(
+        containment,
+        "native_execution_capability",
+        lambda *a, **k: {
+            "available": True,
+            "shell": True,
+            "python": True,
+            "mechanism": "test",
+        },
+        raising=False,
+    )
 
 
 def _run_loop(monkeypatch, round_text, max_rounds=2):

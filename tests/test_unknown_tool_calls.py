@@ -28,6 +28,14 @@ import src.agent_tools  # noqa: E402,F401
 from src.tool_parsing import parse_tool_blocks  # noqa: E402
 from src.tool_schemas import function_call_to_tool_block  # noqa: E402
 
+# Re-importing src.agent_tools does not rebind submodules that are already
+# cached in sys.modules as package attributes (the import system only sets the
+# parent attribute on a fresh submodule load). Restore them so dotted access
+# like ``src.agent_tools.subprocess_tools`` keeps working for later tests.
+for _name, _mod in list(sys.modules.items()):
+    if _name.count(".") == 2 and _name.startswith("src.agent_tools.") and _mod is not None:
+        setattr(src.agent_tools, _name.rpartition(".")[2], _mod)
+
 # Drop the stubs we installed so they do not leak into later tests.
 for _name, _original in _saved_stubs.items():
     if _original is _ABSENT:
