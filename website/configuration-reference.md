@@ -21,7 +21,7 @@ described as a switch that turns something off, the read rejects `0`, `false`,
 `no` and `off` and treats everything else as on. The `Default` column is the
 value the code falls back to when the variable is unset, quoted from the source.
 
-The source tree reads **124** `ODYSSEUS_*` variables: 86 an operator may want to set, and 38 that are internal - sentinels, fixture switches, capture hooks and development tooling. The internal ones are listed too, in their own section, so this page can be checked against the source mechanically.
+The source tree reads **129** `ODYSSEUS_*` variables: 91 an operator may want to set, and 38 that are internal - sentinels, fixture switches, capture hooks and development tooling. The internal ones are listed too, in their own section, so this page can be checked against the source mechanically.
 
 > This page is generated. Edit `scripts/generate_env_reference.py` and
 > re-run it; `tests/test_env_reference.py` enforces that the committed page
@@ -51,6 +51,11 @@ The source tree reads **124** `ODYSSEUS_*` variables: 86 an operator may want to
 | `ODYSSEUS_SLOW_REQUEST_LOG_SECONDS` | `'0.75'` | `app.py` | Request duration in seconds above which the middleware logs a slow-request warning. |
 | `ODYSSEUS_STARTUP_WARMUPS` | `''` | `app.py` | Opt-in startup pings of the configured model endpoints. Off by default because they compete with the first seconds of UI use. |
 | `ODYSSEUS_TOOL_INDEX_PREWARM` | `'1'` | `src/tool_index.py` | Set to 0, false, no or off to skip background initialization of semantic tool retrieval at startup. |
+| `ODYSSEUS_UPDATE_CHANNEL` | `'desktop'` | `src/update_checker.py` | Release tag suffix that identifies the subscribed channel. Defaults to desktop (tags like v1.0.16-desktop); stable or all disables suffix filtering. |
+| `ODYSSEUS_UPDATE_CHECK` | `'1'` | `src/update_checker.py` | Set to 0, false, no or off to disable the periodic GitHub-release update check. On by default. |
+| `ODYSSEUS_UPDATE_CHECK_INTERVAL_SECONDS` | `'3600'` | `src/update_checker.py` | Seconds between update-channel polls while the app is open. Defaults to 3600. |
+| `ODYSSEUS_UPDATE_CHECK_TIMEOUT_SECONDS` | `'15'` | `src/update_checker.py` | Per-request timeout in seconds for the GitHub releases fetch. Defaults to 15. |
+| `ODYSSEUS_UPDATE_REPO` | `'sacor10/odysseus'` | `src/update_checker.py` | owner/name of the GitHub repository whose releases form the update channel. Defaults to sacor10/odysseus. |
 
 ### Data directories and paths
 
@@ -277,7 +282,7 @@ reads three ways, because no single pattern covers the codebase:
   lines, so one read lives inside a string literal.
 
 The three passes are not redundancy. A line-based grep for a direct
-`os.environ.get("ODYSSEUS_...` call finds 92 of the 124 variables on this
+`os.environ.get("ODYSSEUS_...` call finds 97 of the 129 variables on this
 page. What it misses is reads through an env-reader helper, reads whose call
 spans more than one line, reads whose variable name is held in a module
 constant, and reads through a mapping passed in as an argument - which is the

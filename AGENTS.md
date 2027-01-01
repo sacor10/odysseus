@@ -41,6 +41,10 @@ For local/manual releases (or when CI is unavailable):
 
 A push to `main` also runs `.github/workflows/auto-version.yml`, which bumps `VERSION` when the current desktop tag is already behind `HEAD`, then creates the matching tag and draft release; the `v*-desktop` tag push triggers `.github/workflows/desktop-release.yml`, which builds and publishes it automatically. Watch the **Desktop release** workflow run after pushing — a failure leaves a draft release that must be rebuilt locally (steps above) or retried via `workflow_dispatch` on that workflow.
 
+## Update channel
+
+While the app is open, `src/update_checker.py` polls the GitHub releases feed for the subscribed channel (default: published `v*-desktop` tags on `sacor10/odysseus`, hourly, first check ~45s after boot) and caches the result in `DATA_DIR/update-check.json`. `GET /api/update` exposes it; `static/js/updateChecker.js` shows a one-time toast with a Download action when a newer release exists. Tune or disable with `ODYSSEUS_UPDATE_CHECK`, `ODYSSEUS_UPDATE_REPO`, `ODYSSEUS_UPDATE_CHANNEL`, `ODYSSEUS_UPDATE_CHECK_INTERVAL_SECONDS`, `ODYSSEUS_UPDATE_CHECK_TIMEOUT_SECONDS` (all documented in `website/configuration-reference.md`).
+
 ## Testing
 
 Verify changes with deterministic unit tests (`pytest`) rather than sending unsolicited live test prompts to the local LLM or chat endpoints.

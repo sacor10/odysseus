@@ -279,6 +279,7 @@ if AUTH_ENABLED:
         "/api/auth/integrations/presets",
         "/api/health",
         "/api/version",
+        "/api/update",
         "/login",
     }
     AUTH_EXEMPT_PREFIXES = ["/static"]
@@ -1018,6 +1019,16 @@ async def get_version():
         "source_commit": APP_SOURCE_COMMIT,
     }
 
+@app.get("/api/update")
+async def get_update_status():
+    """Latest version on the subscribed update channel (cached; the
+    background loop in src/update_checker.py refreshes it periodically)."""
+    from src.update_checker import get_status, is_enabled, seconds_until_next_check
+    status = get_status()
+    status["enabled"] = is_enabled()
+    status["next_check_in_seconds"] = round(seconds_until_next_check(), 1)
+    return status
+
 @app.get("/api/health")
 async def health_check() -> Dict[str, str]:
     return {"status": "healthy", "timestamp": datetime.now(timezone.utc).isoformat()}
@@ -1401,6 +1412,12 @@ async def _startup_event():
     # removes the feature.
     from src.cookbook_serve_lifecycle import cookbook_serve_lifecycle_loop
     _startup_tasks.append(asyncio.create_task(cookbook_serve_lifecycle_loop()))
+
+    # Update-channel subscription — polls GitHub releases for newer desktop
+    # builds so the UI can offer an update without a manual version check.
+    from src.update_checker import is_enabled as _updates_enabled, update_check_loop
+    if _updates_enabled():
+        _startup_tasks.append(asyncio.create_task(update_check_loop()))
 
     # Reconcile the processes a previous run left behind: tear down orphaned
     # containment grants, and stop trusting background-job records whose pid the

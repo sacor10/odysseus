@@ -378,6 +378,32 @@ VARIABLE_NOTES: dict[str, tuple[str, str, str]] = {
         "Opt-in periodic model keep-alive pings. Off by default: the ping path runs "
         "model discovery, so stale LAN endpoints add background pressure.",
     ),
+    "ODYSSEUS_UPDATE_CHECK": (
+        "Deployment and first run", USER,
+        "Set to 0, false, no or off to disable the periodic GitHub-release update "
+        "check. On by default.",
+    ),
+    "ODYSSEUS_UPDATE_REPO": (
+        "Deployment and first run", USER,
+        "owner/name of the GitHub repository whose releases form the update channel. "
+        "Defaults to sacor10/odysseus.",
+    ),
+    "ODYSSEUS_UPDATE_CHANNEL": (
+        "Deployment and first run", USER,
+        "Release tag suffix that identifies the subscribed channel. Defaults to "
+        "desktop (tags like v1.0.16-desktop); stable or all disables suffix "
+        "filtering.",
+    ),
+    "ODYSSEUS_UPDATE_CHECK_INTERVAL_SECONDS": (
+        "Deployment and first run", USER,
+        "Seconds between update-channel polls while the app is open. Defaults to "
+        "3600.",
+    ),
+    "ODYSSEUS_UPDATE_CHECK_TIMEOUT_SECONDS": (
+        "Deployment and first run", USER,
+        "Per-request timeout in seconds for the GitHub releases fetch. Defaults to "
+        "15.",
+    ),
     "ODYSSEUS_SLOW_REQUEST_LOG_SECONDS": (
         "Deployment and first run", USER,
         "Request duration in seconds above which the middleware logs a slow-request "
