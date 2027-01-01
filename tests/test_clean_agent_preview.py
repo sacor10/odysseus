@@ -631,6 +631,7 @@ async def test_empty_required_directory_keeps_native_turn_running(monkeypatch, t
         client_runtime_context={
             'surface': 'odysseus-native', 'terminal_agent': True,
             'unattended_mode': True,
+            'native_execution': _NATIVE_EXECUTION,
             'completion_requirements': {'required_artifacts': [str(output)]},
         }, max_rounds=8,
     )]
@@ -5143,7 +5144,7 @@ async def test_native_bash_arguments_use_canonical_execution_content(monkeypatch
     monkeypatch.setattr(module, 'execute_tool_block', execute)
     bash = next(s for s in FUNCTION_TOOL_SCHEMAS if s['function']['name'] == 'bash')
     contract = resolve_full_inventory_contract(schemas=[bash], policy=ToolPolicy())
-    raw = [chunk async for chunk in stream_preview(endpoint_url='http://test', model='test', messages=[{'role': 'user', 'content': 'Run the displayed read-only shell command.'}], headers={}, turn_contract=contract, session_id='test', owner='test', disabled_tools=set(), tool_policy=ToolPolicy())]
+    raw = [chunk async for chunk in stream_preview(endpoint_url='http://test', model='test', messages=[{'role': 'user', 'content': 'Run the displayed read-only shell command.'}], headers={}, turn_contract=contract, session_id='test', owner='test', disabled_tools=set(), tool_policy=ToolPolicy(), client_runtime_context={'native_execution': _NATIVE_EXECUTION})]
     assert len(captured) == 1
     assert captured[0].tool_type == 'bash'
     assert captured[0].content == command
