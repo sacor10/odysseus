@@ -20,6 +20,26 @@ The bundled application does not require Python or Node.js to be installed.
 The portable application is a PyInstaller one-file executable.
 Optional integrations may have separate dependencies.
 
+## Native agent execution on Windows
+
+The packaged desktop and portable builds include a trusted
+`OdysseusContainment.exe` helper. Python agent commands are offered only after
+that helper passes a functional Windows AppContainer and Job Object probe for
+the active workspace. Git Bash currently cannot create its required MSYS named
+directory inside AppContainer, so native Bash remains disabled rather than run
+uncontained.
+
+Containment is fail-closed: if the helper or required Win32 facilities are
+unavailable, contained execution is withheld. File tools such as read, search,
+list, write and patch remain available. Bash is always withheld on Windows
+under this boundary. A command that reports `containment unavailable` did not
+execute.
+
+Clone-based launches build the same helper from checked-in source. Do not copy
+or hand-patch a helper into an installation; use `launch-windows.ps1` or one of
+the repository build scripts so the executable, payload and setup remain
+reproducible.
+
 On the first launch, local desktop use does not require an Odysseus account.
 Odysseus starts without a local model; no model is preselected. Choose one of:
 
@@ -91,7 +111,8 @@ cd odysseus
 powershell -ExecutionPolicy Bypass -File .\launch-windows.ps1
 ```
 
-The script asks before installing Python packages and can offer Python and
+The script builds the checked-in Windows containment helper, asks before
+installing Python packages, and can offer Python and
 optional Node.js through Windows Package Manager. If Windows Package Manager
 is missing or cannot supply the specified version, install the component
 manually from its official source. Clone-based setup keeps its data in the

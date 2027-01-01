@@ -116,7 +116,11 @@ def launch(command: str, session_id: str, cwd: Optional[str] = None,
     result_path = _JOBS_DIR / f"{job_id}.result.json"
     payload = {
         "store_path": str(containment._store_path().resolve()),
-        "grant": {**grant.to_dict(), "owner": grant.owner},
+        "grant": {
+            **grant.to_dict(),
+            "owner": grant.owner,
+            "job_name": grant.job_name,
+        },
         "spec": {
             "workspace": spec.workspace, "env": dict(spec.env), "wall_clock_s": spec.wall_clock_s,
             "required": sorted(spec.required), "network": spec.network,

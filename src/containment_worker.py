@@ -32,7 +32,7 @@ async def supervise(payload: dict) -> None:
         id=info["id"], mechanism=info["mechanism"], workspace=spec.workspace,
         enforced=frozenset(info["enforced"]), degraded=tuple(info["degraded"]),
         unenforced_required=tuple(info["unenforced_required"]), owner=info["owner"],
-        mode=info["mode"], spec=spec,
+        mode=info["mode"], spec=spec, job_name=info.get("job_name"),
     )
     task = asyncio.current_task()
     loop = asyncio.get_running_loop()
@@ -69,6 +69,7 @@ async def supervise(payload: dict) -> None:
                 or published.get("containment_id") != grant.id
                 or (receipt.get("owner"), receipt.get("mechanism"), receipt.get("mode"), receipt.get("workspace")) !=
                 (grant.owner, grant.mechanism, grant.mode, spec.workspace)
+                or receipt.get("job_name") != grant.job_name
                 or info.get("external") is True
                 or resource["containment_id"] != grant.id
                 or resource["generation"] != launch["generation"]

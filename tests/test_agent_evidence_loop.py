@@ -90,6 +90,16 @@ def _patch_loop(monkeypatch, responses, captured_kwargs=None):
 
 
 def _run_chunks(instruction, *, max_rounds=4, relevant_tools=None, runtime_context=None):
+    runtime_context = dict(runtime_context or {"terminal_agent": True})
+    runtime_context.setdefault(
+        "native_execution",
+        {
+            "available": True,
+            "shell": True,
+            "python": True,
+            "mechanism": "test",
+        },
+    )
     async def collect():
         return [
             chunk
@@ -100,7 +110,7 @@ def _run_chunks(instruction, *, max_rounds=4, relevant_tools=None, runtime_conte
                 max_rounds=max_rounds,
                 relevant_tools=relevant_tools or {"write_file"},
                 owner="pewds",
-                client_runtime_context=runtime_context or {"terminal_agent": True},
+                client_runtime_context=runtime_context,
             )
         ]
 
@@ -236,6 +246,56 @@ def test_exact_failed_call_is_blocked_across_planning_and_intervening_failure(mo
     assert len(blocked) == 1
     assert blocked[0]["previous_round"] == 1
     assert blocked[0]["command"] == repeated
+
+
+def test_containment_failure_blocks_changed_shell_commands_for_rest_of_turn(monkeypatch):
+    executed = []
+    calls = _patch_loop(
+        monkeypatch,
+        [
+            '<tool_call><invoke name="bash"><parameter name="command">git status --porcelain</parameter></invoke></tool_call>',
+            '<tool_call><invoke name="bash"><parameter name="command">cd C:\\repo && git status --porcelain</parameter></invoke></tool_call>',
+            "I cannot inspect the repository because native execution is unavailable.",
+        ],
+    )
+
+    async def refuse_execution(block, *args, **kwargs):
+        executed.append(block.content)
+        return block.tool_type, {
+            "error": "bash: containment unavailable (filesystem, process_tree); command not executed",
+            "exit_code": 1,
+            "failure_kind": "containment_unavailable",
+            "containment": {
+                "contained": False,
+                "executed": False,
+                "unenforced_required": ["filesystem", "process_tree"],
+            },
+        }
+
+    monkeypatch.setattr(agent_loop, "execute_tool_block", authoritative_executor(refuse_execution))
+
+    events = _run(
+        "Describe the pending Git changes in this repository.",
+        max_rounds=3,
+        relevant_tools={"bash", "read_file"},
+        runtime_context={
+            "terminal_agent": True,
+            "native_execution": {
+                "available": True,
+                "shell": True,
+                "python": True,
+                "mechanism": "windows_appcontainer",
+            },
+        },
+    )
+
+    assert calls() <= 2
+    assert executed == ["git status --porcelain"]
+    assert any(
+        event.get("type") == "tool_loop_recovery"
+        and event.get("reason") == "containment_unavailable"
+        for event in events
+    )
 
 
 def test_exact_failed_call_can_retry_after_successful_workspace_mutation(monkeypatch):

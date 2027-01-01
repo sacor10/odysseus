@@ -40,7 +40,9 @@ deployment detail.
   ``unenforced_required``, logged once, and the command runs.
 
 The shipped default is enforcing. Hosts without functional namespaces refuse
-native agent execution requiring filesystem and process-tree containment.
+native agent execution requiring filesystem and process-tree containment. On
+Windows, the trusted packaged helper establishes an AppContainer filesystem
+boundary and owns a kill-on-close Job Object before model code is released.
 Report-only remains an explicit internal diagnostic posture, never a tool or
 deployment setting. Networking is inherited unless the spec requests isolation.
 """
@@ -66,7 +68,7 @@ from typing import Any, Awaitable, Callable, Mapping, Optional
 from core.atomic_io import atomic_write_json, store_transaction
 from core.platform_compat import IS_WINDOWS, find_bash, pid_alive
 
-from src import process_lifecycle, process_ownership
+from src import process_lifecycle, process_ownership, windows_containment
 from src.constants import (
     CONTAINMENT_STATE_FILE,
     MAX_OUTPUT_CHARS,
@@ -91,6 +93,7 @@ WALL_CLOCK = "wall_clock"
 NETWORK = "network"
 MEMORY = "memory"
 PROCESS_COUNT = "process_count"
+WINDOWS_APPCONTAINER_MECHANISM = "windows_appcontainer"
 
 DIMENSIONS = frozenset({
     FILESYSTEM, PROCESS_TREE, WALL_CLOCK, NETWORK, MEMORY, PROCESS_COUNT,
@@ -243,6 +246,7 @@ class ContainmentGrant:
     namespace_pid: Optional[int] = None
     namespace_start_token: Optional[str] = None
     endpoint: Optional[str] = None
+    job_name: Optional[str] = None
 
     @property
     def contained(self) -> bool:
@@ -332,6 +336,10 @@ def _windows_available() -> bool:
     return IS_WINDOWS
 
 
+def _windows_appcontainer_available() -> bool:
+    return IS_WINDOWS and windows_containment.helper_path() is not None
+
+
 #: macOS advertises an infinite ``RLIMIT_AS`` hard limit and then refuses every
 #: attempt to lower it ("current limit exceeds maximum limit"), so an
 #: address-space ceiling is a Linux-only mechanism. Claiming it anywhere else
@@ -404,8 +412,15 @@ def _posix_group_provides(spec: ContainmentSpec) -> frozenset[str]:
 
 
 def _windows_provides(spec: ContainmentSpec) -> frozenset[str]:
-    # taskkill supports teardown, but is not a Job Object preventing escaped
+    # taskkill supports cleanup, but is not a Job Object preventing escaped
     # descendants. No filesystem or process-tree containment is established.
+    return frozenset({WALL_CLOCK})
+
+
+def _windows_appcontainer_provides(spec: ContainmentSpec) -> frozenset[str]:
+    probe = windows_containment.probe(spec.workspace)
+    if probe.available:
+        return frozenset(DEFAULT_REQUIRED)
     return frozenset({WALL_CLOCK})
 
 
@@ -416,6 +431,12 @@ def _windows_provides(spec: ContainmentSpec) -> frozenset[str]:
 #: deterministically without needing a real sandbox.
 MECHANISMS: tuple[Mechanism, ...] = (
     Mechanism("bubblewrap", 30, _bwrap_available, _bwrap_provides),
+    Mechanism(
+        WINDOWS_APPCONTAINER_MECHANISM,
+        25,
+        _windows_appcontainer_available,
+        _windows_appcontainer_provides,
+    ),
     Mechanism("process_group", 20, _posix_group_available, _posix_group_provides),
     Mechanism("windows_tree", 10, _windows_available, _windows_provides),
 )
@@ -490,6 +511,7 @@ def _write_record(grant: ContainmentGrant) -> None:
         "namespace_pid": grant.namespace_pid,
         "namespace_start_token": grant.namespace_start_token,
         "endpoint": grant.endpoint,
+        "job_name": grant.job_name,
         "acquired_at": time.time(),
         "released_at": None,
         "release": None,
@@ -699,6 +721,59 @@ def probe(spec: ContainmentSpec) -> ContainmentProbe:
     )
 
 
+def native_execution_capability(
+    workspace: str,
+    *,
+    wall_clock_s: int = 120,
+) -> dict[str, Any]:
+    """Describe whether local model-controlled Bash/Python can run here."""
+    try:
+        boundary = probe(
+            agent_spec(
+                workspace=os.path.abspath(workspace),
+                env={},
+                wall_clock_s=wall_clock_s,
+                max_output_bytes=MAX_OUTPUT_CHARS,
+            )
+        )
+    except ValueError as exc:
+        return {
+            "available": False,
+            "shell": False,
+            "python": False,
+            "mechanism": "none",
+            "missing": sorted(DEFAULT_REQUIRED),
+            "reason": f"native execution workspace is unusable: {exc}",
+        }
+    reason = ""
+    if boundary.refuses:
+        if IS_WINDOWS:
+            helper = windows_containment.probe(os.path.abspath(workspace))
+            reason = helper.reason or (
+                f"Windows containment is unavailable ({', '.join(boundary.unenforced_required)})"
+            )
+        else:
+            reason = (
+                "the host cannot provide the required containment dimensions: "
+                + ", ".join(boundary.unenforced_required)
+            )
+    shell = boundary.contained and not IS_WINDOWS
+    if IS_WINDOWS and boundary.contained:
+        shell = False
+        reason = (
+            "Git Bash cannot run inside the Windows AppContainer boundary; "
+            "native shell execution remains disabled"
+        )
+    return {
+        "available": boundary.contained,
+        "shell": shell,
+        "python": boundary.contained,
+        "mechanism": boundary.mechanism,
+        "missing": list(boundary.unenforced_required),
+        "reason": reason,
+    }
+
+
 def acquire(spec: ContainmentSpec, *, owner: str) -> ContainmentGrant:
     """Establish containment, or refuse.
 
@@ -742,6 +817,11 @@ def acquire(spec: ContainmentSpec, *, owner: str) -> ContainmentGrant:
         owner=owner_id,
         mode=CONTAINMENT_MODE,
         spec=spec,
+        job_name=(
+            f"OdysseusContainment-{uuid.uuid4().hex}"
+            if name == WINDOWS_APPCONTAINER_MECHANISM
+            else None
+        ),
     )
     if missing_required:
         logger.warning(
@@ -804,6 +884,7 @@ def unavailable_tool_result(exc: ContainmentUnavailable, *, tool: str) -> dict[s
     return {
         "error": f"{tool}: containment unavailable ({listed}); command not executed",
         "exit_code": 1,
+        "failure_kind": "containment_unavailable",
         "containment": {
             "mechanism": exc.mechanism_tried,
             "mode": CONTAINMENT_MODE,
@@ -910,9 +991,7 @@ def _rlimit_preexec(grant: ContainmentGrant) -> Optional[Callable[[], None]]:
     return _apply
 
 
-def _launch_argv(grant: ContainmentGrant, command: Any, *, argv: bool,
-                 ready_marker: Optional[str] = None, info_fd: Optional[int] = None) -> list[str]:
-    spec = grant.spec
+def _target_argv(grant: ContainmentGrant, command: Any, *, argv: bool) -> list[str]:
     if argv:
         parts = [str(part) for part in command]
         if not parts:
@@ -933,6 +1012,19 @@ def _launch_argv(grant: ContainmentGrant, command: Any, *, argv: bool,
                     "containment: no POSIX shell available to run a shell command"
                 )
             parts = [shell, "-c", text]
+    return parts
+
+
+def _launch_argv(
+    grant: ContainmentGrant,
+    command: Any,
+    *,
+    argv: bool,
+    ready_marker: Optional[str] = None,
+    info_fd: Optional[int] = None,
+) -> list[str]:
+    spec = grant.spec
+    parts = _target_argv(grant, command, argv=argv)
     if grant.mechanism == "bubblewrap":
         if ready_marker is not None:
             # This trusted wrapper runs only after all bwrap setup succeeds.
@@ -943,15 +1035,23 @@ def _launch_argv(grant: ContainmentGrant, command: Any, *, argv: bool,
                      "ody-boundary", ready_marker, *parts]
         info_args = ["--info-fd", str(info_fd)] if info_fd is not None else []
         return _bwrap_prefix(spec) + info_args + parts
+    if grant.mechanism == WINDOWS_APPCONTAINER_MECHANISM:
+        executable = windows_containment.helper_path()
+        if not executable:
+            raise ContainmentUnavailable(spec.required, grant.mechanism)
+        return [executable, "run"]
     return parts
 
 
 def _spawn_kwargs(grant: ContainmentGrant) -> dict[str, Any]:
     kwargs: dict[str, Any] = {}
     if IS_WINDOWS:
-        # No setsid; the child gets its own group so a console event cannot
-        # reach it, and teardown walks the tree with taskkill /T.
-        kwargs["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
+        # No setsid. The trusted AppContainer helper owns the process tree; the
+        # legacy windows_tree fallback remains a report-only cleanup path.
+        kwargs["creationflags"] = (
+            getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
+            | getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+        )
         return kwargs
     # A separate group makes ordinary tree teardown possible. The PID
     # namespace, not setsid, prevents descendants from escaping containment.
@@ -1036,13 +1136,31 @@ async def run(
         raise ContainmentUnavailable(missing | overclaimed, grant.mechanism)
 
     spec = grant.spec
-    marker = uuid.uuid4().hex if grant.mechanism == "bubblewrap" else None
+    marker = (
+        uuid.uuid4().hex
+        if grant.mechanism in {"bubblewrap", WINDOWS_APPCONTAINER_MECHANISM}
+        else None
+    )
+    startup_payload: Optional[bytes] = None
     info_read = info_write = None
     try:
-        if marker is not None:
+        if marker is not None and grant.mechanism == "bubblewrap":
             info_read, info_write = os.pipe()
             os.set_blocking(info_read, False)
         launch = _launch_argv(grant, command, argv=argv, ready_marker=marker, info_fd=info_write)
+        if grant.mechanism == WINDOWS_APPCONTAINER_MECHANISM:
+            if not grant.job_name:
+                raise ContainmentUnavailable(spec.required, grant.mechanism)
+            startup_payload = windows_containment.launch_config(
+                workspace=spec.workspace,
+                argv=_target_argv(grant, command, argv=argv),
+                env=spec.env,
+                ready_token=marker or "",
+                job_name=grant.job_name,
+                wall_clock_s=spec.wall_clock_s,
+                readonly_extra=spec.readonly_extra,
+                writable_extra=spec.writable_extra,
+            )
         spawn_kwargs = _spawn_kwargs(grant)
         if info_write is not None:
             spawn_kwargs["pass_fds"] = (info_write,)
@@ -1112,22 +1230,45 @@ async def run(
     async def _wait() -> None:
         nonlocal ready, execution_started, live
         if marker is not None:
-            expected = (marker + "\n").encode("ascii")
+            if startup_payload is not None and proc.stdin is not None:
+                proc.stdin.write(startup_payload)
+                await proc.stdin.drain()
+                expected = f"ODY_READY {marker}\n".encode("ascii")
+                acknowledgment = f"ODY_ACK {marker}\n".encode("ascii")
+            else:
+                expected = (marker + "\n").encode("ascii")
+                acknowledgment = expected
             try:
-                receipt = await proc.stdout.readexactly(len(expected))
+                receipt = (
+                    await proc.stdout.readline()
+                    if startup_payload is not None
+                    else await proc.stdout.readexactly(len(expected))
+                )
             except (asyncio.IncompleteReadError, OSError):
                 receipt = b""
             if receipt != expected:
                 raise ContainmentUnavailable(spec.required, grant.mechanism)
-            await _capture_namespace_identity(proc)
-            live = replace(live, namespace_pid=proc._ody_namespace_pid,
-                           namespace_start_token=proc._ody_namespace_token)
+            if grant.mechanism == "bubblewrap":
+                await _capture_namespace_identity(proc)
+                live = replace(
+                    live,
+                    namespace_pid=proc._ody_namespace_pid,
+                    namespace_start_token=proc._ody_namespace_token,
+                )
             # The trusted child is waiting for acknowledgment, so model code
             # cannot exit/recycle the leader before we record its identity.
             _update_record(grant.id, start_token=process_ownership.capture(proc.pid)["start_token"])
-            _update_record(grant.id, namespace_pid=live.namespace_pid,
-                           namespace_start_token=live.namespace_start_token)
-            if hasattr(os, "pidfd_open") and hasattr(signal, "pidfd_send_signal"):
+            if grant.mechanism == "bubblewrap":
+                _update_record(
+                    grant.id,
+                    namespace_pid=live.namespace_pid,
+                    namespace_start_token=live.namespace_start_token,
+                )
+            if (
+                grant.mechanism == "bubblewrap"
+                and hasattr(os, "pidfd_open")
+                and hasattr(signal, "pidfd_send_signal")
+            ):
                 try:
                     proc._ody_pidfd = os.pidfd_open(proc.pid)
                 except OSError:
@@ -1135,7 +1276,7 @@ async def run(
             ready = True
             _update_record(grant.id, containment_ready=True, execution_started=True)
             execution_started = True
-            proc.stdin.write(expected)
+            proc.stdin.write(acknowledgment)
             await proc.stdin.drain()
         readers.append(asyncio.create_task(_drain(proc.stdout, out_buf, out_budget, output_cb)))
         # Pipe backpressure is execution time too. Feeding a child that never
@@ -1184,7 +1325,14 @@ async def run(
             _close_process_handles(proc)
     try:
         try:
-            await asyncio.wait_for(_wait(), timeout=spec.wall_clock_s)
+            wait_timeout = (
+                # ACL projection can take longer than the child runtime; the
+                # helper starts its own wall clock only after it receives ACK.
+                max(spec.wall_clock_s, 60)
+                if grant.mechanism == WINDOWS_APPCONTAINER_MECHANISM
+                else spec.wall_clock_s
+            )
+            await asyncio.wait_for(_wait(), timeout=wait_timeout)
         except asyncio.TimeoutError:
             if not ready:
                 raise ContainmentUnavailable(spec.required, grant.mechanism)
@@ -1197,6 +1345,16 @@ async def run(
         # Clean exit, partial initialization, timeout, and cancellation share
         # the same teardown. Repeated cancellation cannot skip escalation.
         outcome = await _complete_cleanup(_finish())
+    helper_timeout_marker = (
+        f"ODY_TIMEOUT {marker}"
+        if grant.mechanism == WINDOWS_APPCONTAINER_MECHANISM and marker
+        else ""
+    )
+    joined_stderr = "".join(err_buf)
+    if helper_timeout_marker and helper_timeout_marker in joined_stderr:
+        timed_out = True
+        err_buf[:] = [joined_stderr.replace(helper_timeout_marker + "\r\n", "")
+                       .replace(helper_timeout_marker + "\n", "")]
     if timed_out:
         _update_record(grant.id, timed_out=True)
 
@@ -1479,11 +1637,13 @@ def _release_owner(grant: ContainmentGrant, *, grace_s: float = 2.0,
     # there the pid is a *claim* about a process this run never started.
     recovered = pid is None
     token: Optional[str] = start_token
+    job_name = grant.job_name
     if pid is None or (pgid is None and not IS_WINDOWS):
         record = _load_records().get(grant.id) or {}
         pid = pid if pid is not None else record.get("pid")
         pgid = pgid if pgid is not None else record.get("pgid")
         token = token or record.get("start_token")
+        job_name = job_name or record.get("job_name")
     try:
         pid = int(pid) if pid else 0
     except (TypeError, ValueError):
@@ -1496,7 +1656,7 @@ def _release_owner(grant: ContainmentGrant, *, grace_s: float = 2.0,
         pid = 0
     if pgid is not None and pgid <= 0:
         pgid = None
-    grant = replace(grant, pid=pid or None, pgid=pgid)
+    grant = replace(grant, pid=pid or None, pgid=pgid, job_name=job_name)
     def gone():
         if _pidfd is not None:
             return process_lifecycle.pidfd_exited(_pidfd)
@@ -1519,11 +1679,19 @@ def _release_owner(grant: ContainmentGrant, *, grace_s: float = 2.0,
             return refusal
 
     if IS_WINDOWS:
-        process_lifecycle.taskkill_tree(pid)
+        job_result: dict[str, Any] = {}
+        if grant.mechanism == WINDOWS_APPCONTAINER_MECHANISM and job_name:
+            job_result = windows_containment.terminate_job(
+                job_name,
+                timeout_s=max(grace_s, 4.0),
+            )
+        if not job_result.get("dead") and pid_alive(pid):
+            process_lifecycle.taskkill_tree(pid)
         deadline = time.monotonic() + max(grace_s, 0.0)
         while time.monotonic() < deadline and pid_alive(pid):
             time.sleep(_DEATH_POLL_S)
-        outcome = _outcome_for(grant, dead=not pid_alive(pid), escalated=True)
+        dead = bool(job_result.get("dead", True)) and not pid_alive(pid)
+        outcome = _outcome_for(grant, dead=dead, escalated=True)
         finish(grant, outcome)
         return outcome
 
@@ -1577,6 +1745,7 @@ def reap_record(record: Mapping[str, Any], *, grace_s: float = 2.0) -> ReleaseOu
         mode=str(record.get("mode") or CONTAINMENT_MODE),
         spec=spec,
         external=bool(record.get("external")),
+        job_name=record.get("job_name"),
         # Left as None on purpose: release() then recovers pid, pgid and the
         # start token from the store itself and routes through the ownership
         # gate. Passing them here would mark the grant as held in-process and

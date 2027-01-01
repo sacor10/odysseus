@@ -238,6 +238,11 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
                 result["privileges"] = auth_manager.get_privileges(u)
         except Exception:
             pass
+        from src import containment
+        from src.constants import AGENT_WORKSPACE_DIR
+        result["native_execution"] = containment.native_execution_capability(
+            AGENT_WORKSPACE_DIR
+        )
         return result
 
     @router.get("/policy")

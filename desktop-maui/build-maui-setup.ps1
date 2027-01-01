@@ -59,8 +59,12 @@ function Build-Payload {
     & powershell -ExecutionPolicy Bypass -File (Join-Path $repoRoot "build-windows-portable.ps1") | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "build-windows-portable.ps1 failed." }
     $backendSrc = Join-Path $repoRoot "dist-oneclick-ready\Odysseus.exe"
+    $containmentSrc = Join-Path $repoRoot "desktop-maui\containment\OdysseusContainment.exe"
     if (-not (Test-Path -LiteralPath $backendSrc -PathType Leaf)) {
         throw "Bundled backend executable not found: $backendSrc"
+    }
+    if (-not (Test-Path -LiteralPath $containmentSrc -PathType Leaf)) {
+        throw "Trusted containment helper not found: $containmentSrc"
     }
 
     Write-Host "==> Publishing native .NET 10 MAUI desktop app..." -ForegroundColor Cyan
@@ -69,6 +73,7 @@ function Build-Payload {
 
     Write-Host "==> Copying bundled backend into staging and cleaning temporary build output..." -ForegroundColor Cyan
     Copy-Item -LiteralPath $backendSrc -Destination (Join-Path $staging "OdysseusBackend.exe") -Force
+    Copy-Item -LiteralPath $containmentSrc -Destination (Join-Path $staging "OdysseusContainment.exe") -Force
     foreach ($tmpBuildDir in @("build-oneclick-ready", "dist-oneclick-ready")) {
         $p = Join-Path $repoRoot $tmpBuildDir
         if (Test-Path -LiteralPath $p) {
@@ -82,7 +87,13 @@ function Build-Payload {
         (Join-Path $installerDir "MauiUninstall.cs") | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "Compiling MauiUninstall.cs failed." }
 
-    foreach ($required in @("Odysseus.exe", "OdysseusBackend.exe", "odysseus.ico", "Uninstall.exe")) {
+    foreach ($required in @(
+        "Odysseus.exe",
+        "OdysseusBackend.exe",
+        "OdysseusContainment.exe",
+        "odysseus.ico",
+        "Uninstall.exe"
+    )) {
         if (-not (Test-Path -LiteralPath (Join-Path $staging $required) -PathType Leaf)) {
             throw "Missing '$required' in the staged app."
         }
@@ -108,6 +119,19 @@ try {
         throw "Expected exactly one Odysseus-Payload-*.zip in $outDir, found $($payloads.Count)."
     }
     $payload = $payloads[0]
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $archive = [System.IO.Compression.ZipFile]::OpenRead($payload.FullName)
+    try {
+        $helperEntries = @($archive.Entries | Where-Object {
+            $_.FullName -ieq "OdysseusContainment.exe"
+        })
+        if ($helperEntries.Count -ne 1) {
+            throw "Payload $($payload.FullName) must contain exactly one root-level OdysseusContainment.exe."
+        }
+    }
+    finally {
+        $archive.Dispose()
+    }
     $sha256 = (Get-FileHash -LiteralPath $payload.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
 
     Write-Host "==> Compiling setup wizard..." -ForegroundColor Cyan

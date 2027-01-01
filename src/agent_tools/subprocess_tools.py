@@ -607,6 +607,23 @@ async def _run_owned_command(command, ctx: dict, *, tool: str, timeout: int, arg
 class BashTool:
     async def execute(self, content: str, ctx: dict) -> dict:
         from src.tool_execution import agent_cwd, _truncate
+        if IS_WINDOWS:
+            return {
+                "error": (
+                    "bash: native shell execution is disabled on Windows because "
+                    "Git Bash cannot run inside the required AppContainer boundary"
+                ),
+                "exit_code": 1,
+                "failure_kind": "containment_unavailable",
+                "containment": {
+                    "mechanism": containment.WINDOWS_APPCONTAINER_MECHANISM,
+                    "mode": containment.CONTAINMENT_MODE,
+                    "enforced": [],
+                    "unenforced_required": [containment.FILESYSTEM, containment.PROCESS_TREE],
+                    "contained": False,
+                    "executed": False,
+                },
+            }
         if isinstance(content, dict):
             content = str(content.get("command") or content.get("cmd") or content.get("code") or "")
         content = str(content or "").strip()

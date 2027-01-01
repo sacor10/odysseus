@@ -47,6 +47,15 @@ if (-not $pyExe) {
 }
 Write-Host ("Using Python: " + $pyExe)
 
+Write-Step "Building trusted Windows containment helper"
+$containmentBuild = Join-Path $PSScriptRoot "desktop-maui\containment\build-containment.ps1"
+$containmentExe = Join-Path $PSScriptRoot "desktop-maui\containment\OdysseusContainment.exe"
+& powershell -NoProfile -ExecutionPolicy Bypass -File $containmentBuild
+if ($LASTEXITCODE -ne 0) { Fail "Trusted containment helper build failed." }
+if (-not (Test-Path -LiteralPath $containmentExe -PathType Leaf)) {
+    Fail "Trusted containment helper was not produced: $containmentExe"
+}
+
 Write-Step "Installing build dependencies"
 & $pyExe -m pip install --quiet --require-hashes --only-binary=:all: --no-deps -r requirements-bootstrap.txt
 if ($LASTEXITCODE -ne 0) { Fail "TLS build dependency bootstrap failed." }
@@ -69,7 +78,8 @@ $dataArgs = @(
     "--add-data", "$PSScriptRoot\services\hwfit\data;services/hwfit/data",
     "--add-data", "$PSScriptRoot\config;config",
     "--add-data", "$PSScriptRoot\.env.example;.env.example",
-    "--add-data", "$PSScriptRoot\VERSION;."
+    "--add-data", "$PSScriptRoot\VERSION;.",
+    "--add-binary", "$containmentExe;."
 )
 
 $analysisDir = Join-Path ([System.IO.Path]::GetTempPath()) ("odysseus-build-" + [guid]::NewGuid().ToString("N"))

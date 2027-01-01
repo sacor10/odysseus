@@ -262,6 +262,22 @@ Listed for completeness. Setting one of these on a real install is either a no-o
 | `ODYSSEUS_BUILD_VERSION` | `''` | `src/constants.py` | Overrides the build-version string the API and UI report, without touching the public application version. |
 | `ODYSSEUS_SOURCE_COMMIT` | `''` | `src/constants.py` | Overrides the source commit reported for runtime provenance, for builds that ship without a git directory. |
 
+## Native execution containment
+
+Native model-controlled commands require filesystem, process-tree and wall-clock
+containment. Linux/Docker use a functional bubblewrap mount/PID namespace.
+Packaged Windows builds use the bundled trusted `OdysseusContainment.exe`
+AppContainer launcher plus a Job Object for Python. Git Bash cannot create its
+MSYS kernel namespace inside AppContainer, so native agent Bash remains disabled
+on Windows instead of running outside the boundary.
+
+This is a capability probe, not an environment variable or a security downgrade
+switch. On hosts where the required dimensions cannot be established,
+Odysseus does not offer the execution tools and marks a containment failure as
+`executed: false`. Workspace file tools remain available. Do not switch the
+runtime to report-only mode to recover shell access; that would permit an
+uncontained model command.
+
 ## How this page is generated
 
 The generator walks the Python sources under `app.py`, `launcher.py`, `setup.py`, `companion`, `config`, `core`, `integrations`, `mcp_servers`, `routes`, `scripts`, `services`, `src`, `tests` and finds

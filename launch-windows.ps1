@@ -29,6 +29,15 @@ function Fail($msg) {
     exit 1
 }
 
+Write-Step "Building trusted Windows containment helper"
+$containmentBuild = Join-Path $PSScriptRoot "desktop-maui\containment\build-containment.ps1"
+$containmentExe = Join-Path $PSScriptRoot "desktop-maui\containment\OdysseusContainment.exe"
+& powershell -NoProfile -ExecutionPolicy Bypass -File $containmentBuild
+if ($LASTEXITCODE -ne 0) { Fail "Trusted containment helper build failed." }
+if (-not (Test-Path -LiteralPath $containmentExe -PathType Leaf)) {
+    Fail "Trusted containment helper was not produced: $containmentExe"
+}
+
 function Install-WithWinget($packageId, $version, $description) {
     $winget = Get-Command winget.exe -ErrorAction SilentlyContinue
     if (-not $winget) {
@@ -210,8 +219,8 @@ if (-not (Get-Command node.exe -ErrorAction SilentlyContinue)) {
 if (-not (Find-GitBash)) {
     Write-Host ""
     Write-Host "NOTE: Git Bash (bash.exe) was not found on PATH." -ForegroundColor Yellow
-    Write-Host "      The core app works without it. For full Cookbook background" -ForegroundColor Yellow
-    Write-Host "      downloads and the agent shell tool, install Git for Windows:" -ForegroundColor Yellow
+    Write-Host "      The core app works without it. Native agent Bash remains disabled" -ForegroundColor Yellow
+    Write-Host "      by the Windows AppContainer boundary. For other components, install:" -ForegroundColor Yellow
     Write-Host "      https://git-scm.com/download/win" -ForegroundColor Yellow
 }
 

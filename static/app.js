@@ -1390,6 +1390,25 @@ function initializeEventListeners() {
         }
 
       }
+      const nativeExecution = d.native_execution || null;
+      window._nativeExecution = nativeExecution;
+      if (nativeExecution && nativeExecution.shell !== true) {
+        const bashChk = document.getElementById('bash-toggle');
+        const bashBtn = document.getElementById('bash-toggle-btn');
+        const reason = nativeExecution.reason ||
+          'Native shell execution is unavailable because required containment is not present.';
+        if (bashChk) {
+          bashChk.checked = false;
+          bashChk.disabled = true;
+        }
+        if (bashBtn) {
+          bashBtn.classList.remove('active');
+          bashBtn.disabled = true;
+          bashBtn.setAttribute('aria-disabled', 'true');
+          bashBtn.setAttribute('aria-pressed', 'false');
+          bashBtn.title = reason;
+        }
+      }
     })
     .catch(() => {});
 
@@ -2003,6 +2022,11 @@ function initializeEventListeners() {
     btn.classList.toggle('active', saved);
     btn.setAttribute('aria-pressed', String(saved));
     btn.addEventListener('click', () => {
+      if (stateKey === 'bash' &&
+          window._nativeExecution &&
+          window._nativeExecution.shell !== true) {
+        return;
+      }
       const curMode = (loadToggleState().mode) || 'chat';
       const chk = el(checkboxId);
       chk.checked = !chk.checked;

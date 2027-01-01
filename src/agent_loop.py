@@ -99,6 +99,10 @@ from src.agent_runtime.completion import with_completion_gate
 from src.agent_runtime.runtime_selection import is_compact_preview_contract
 from src.teacher_escalation import with_teacher_takeover, request_teacher_takeover
 from src.tool_utils import _truncate, get_mcp_manager
+from src.windows_containment import (
+    containment_failure as execution_boundary_failure,
+    unavailable_execution_tools,
+)
 from src.agent_tools import (
     parse_tool_blocks,
     strip_tool_blocks,
@@ -7996,7 +8000,7 @@ Maintain a structured task list for multi-step coding work. Use it when the task
     "get_workspace": """\
 ```get_workspace
 ```
-Return the absolute path of the active workspace folder. File tools are CONFINED to it (paths can be RELATIVE to it); the shell starts there (cwd) but is NOT sandboxed. Call this first when the user says "the project"/"the code"/"this folder" without a path, instead of asking them. No arguments.""",
+Return the absolute path of the active workspace folder. File tools are CONFINED to it (paths can be RELATIVE to it), and native command tools use the active platform containment boundary. Call this first when the user says "the project"/"the code"/"this folder" without a path, instead of asking them. No arguments.""",
 
     "create_document": """\
 ```create_document
@@ -21098,6 +21102,34 @@ async def stream_agent_loop(
     if plan_mode:
         disabled_tools.update(plan_mode_disabled_tools())
 
+    from src import containment
+    from src.constants import AGENT_WORKSPACE_DIR
+    native_capability = (
+        dict(client_runtime_context.get("native_execution") or {})
+        if isinstance(client_runtime_context, dict)
+        and isinstance(client_runtime_context.get("native_execution"), dict)
+        else containment.native_execution_capability(workspace or cwd or AGENT_WORKSPACE_DIR)
+    )
+    bridge_config = (
+        client_runtime_context.get("external_execution_bridge")
+        if isinstance(client_runtime_context, dict)
+        else None
+    )
+    externally_supported_tools = (
+        {str(name) for name in (bridge_config.get("supported_tools") or ())}
+        if isinstance(bridge_config, dict)
+        else set()
+    )
+    disabled_tools.update(unavailable_execution_tools(
+        native_capability,
+        externally_supported_tools,
+    ))
+    if tool_policy is not None:
+        tool_policy = replace(
+            tool_policy,
+            disabled_tools=frozenset(set(tool_policy.disabled_tools) | disabled_tools),
+        )
+
     from src.tool_capabilities import delegated_tool_is_blocked
     _caller_hard_denials = frozenset(disabled_tools | (
         set(tool_policy.all_disabled_names()) if tool_policy else set()
@@ -34154,7 +34186,40 @@ async def stream_agent_loop(
             # Forward a file-write diff for inline before/after rendering
             if "diff" in result:
                 tool_output_data["diff"] = result["diff"]
+            if result.get("failure_kind"):
+                tool_output_data["failure_kind"] = result["failure_kind"]
+            if isinstance(result.get("containment"), dict):
+                tool_output_data["containment"] = result["containment"]
             yield f'data: {json.dumps(tool_output_data)}\n\n'
+            if (
+                block.tool_type in {"bash", "python"}
+                and execution_boundary_failure(result)
+            ):
+                disabled_tools.update({"bash", "python"})
+                if isinstance(_relevant_tools, set):
+                    _relevant_tools.difference_update({"bash", "python"})
+                _force_answer = True
+                messages.append({
+                    "role": "system",
+                    "content": (
+                        "Native execution is unavailable because the required containment "
+                        "boundary could not be established. No command ran. Do not retry "
+                        "bash or python with changed arguments. Use an already-offered "
+                        "workspace/file tool if one can answer, otherwise state this exact "
+                        "platform limitation without claiming the command executed."
+                    ),
+                })
+                yield (
+                    'data: '
+                    + json.dumps({
+                        "type": "tool_loop_recovery",
+                        "reason": "containment_unavailable",
+                        "tool": block.tool_type,
+                        "round": round_num,
+                    })
+                    + '\n\n'
+                )
+                break
             if host_bridge_failed:
                 _force_answer = True
                 messages.append({

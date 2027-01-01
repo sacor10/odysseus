@@ -33,6 +33,10 @@ from src.tool_schemas import (
     normalized_native_function_argument_error,
 )
 from src.tool_types import ToolBlock
+from src.windows_containment import (
+    containment_failure as execution_boundary_failure,
+    unavailable_execution_tools,
+)
 from src.tool_parsing import iter_email_addresses, parse_tool_blocks, strip_tool_blocks, strip_angle_tags
 from src.text_scanning import (
     contains_detailed_sequence_request,
@@ -5286,6 +5290,28 @@ async def stream_preview(*, endpoint_url, model, messages, headers, turn_contrac
     disabled_tools = set(disabled_tools or ())
     if delegated_credential:
         disabled_tools.update(delegated_credential_blocked_tools())
+    from src import containment
+    from src.constants import AGENT_WORKSPACE_DIR
+    native_capability = (
+        dict(client_runtime_context.get('native_execution') or {})
+        if isinstance(client_runtime_context, dict)
+        and isinstance(client_runtime_context.get('native_execution'), dict)
+        else containment.native_execution_capability(workspace or AGENT_WORKSPACE_DIR)
+    )
+    bridge_config = (
+        client_runtime_context.get('external_execution_bridge')
+        if isinstance(client_runtime_context, dict)
+        else None
+    )
+    externally_supported_tools = (
+        {str(name) for name in (bridge_config.get('supported_tools') or ())}
+        if isinstance(bridge_config, dict)
+        else set()
+    )
+    disabled_tools.update(unavailable_execution_tools(
+        native_capability,
+        externally_supported_tools,
+    ))
     hard_disabled = disabled_tools | (set(tool_policy.all_disabled_names()) if tool_policy else set())
     def permitted_schema(schema):
         name = schema['function']['name']
@@ -7438,6 +7464,23 @@ async def stream_preview(*, endpoint_url, model, messages, headers, turn_contrac
                         or result.get('exit_code') not in (None, 0)
                     )
                     if (
+                        failed
+                        and canonical(actual_tool) in {'bash', 'python'}
+                        and execution_boundary_failure(result)
+                    ):
+                        permanently_suppressed_tools.update({'bash', 'python'})
+                        force_no_tools_next_round = True
+                        round_recovery_messages.append(
+                            'Native execution is unavailable on this host because its required '
+                            'containment boundary could not be established. No command ran. '
+                            'Bash and Python are disabled for the rest of this turn; use an '
+                            'offered workspace/file tool or answer with this explicit limitation.'
+                        )
+                        yield event({
+                            'type': 'tool_loop_recovery',
+                            'reason': 'containment_unavailable',
+                        })
+                    if (
                         artifact_write_phase
                         and not failed
                         and canonical(actual_tool) == 'python'
@@ -7765,6 +7808,10 @@ async def stream_preview(*, endpoint_url, model, messages, headers, turn_contrac
                     if (canonical(actual_tool) == 'web_search'
                             and result.get('evidence_status') in {'empty', 'available'}):
                         tool_event['evidence_status'] = result['evidence_status']
+                    if result.get('failure_kind'):
+                        tool_event['failure_kind'] = result['failure_kind']
+                    if isinstance(result.get('containment'), dict):
+                        tool_event['containment'] = result['containment']
                     if (
                         canonical(actual_tool) == 'web_search'
                         and result.get('evidence_status') == 'empty'

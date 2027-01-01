@@ -95,6 +95,8 @@ from src.model_profiles import (
     tool_schema_profile,
 )
 from src.tool_execution import AgentExecutionBridge, bind_execution_bridge
+from src.windows_containment import unavailable_execution_tools
+from src.constants import AGENT_WORKSPACE_DIR
 from src.agent_runtime.authority import is_internal_tool_request, request_authority_for_http
 from src.agent_runtime.runtime_selection import uses_compact_preview_runtime
 from src.turn_contract import (
@@ -3727,6 +3729,38 @@ def setup_chat_routes(
         if _global_disabled and isinstance(_global_disabled, list):
             disabled_tools.update(_global_disabled)
 
+        if chat_mode == "agent":
+            from src import containment
+            _native_execution_capability = containment.native_execution_capability(
+                workspace or AGENT_WORKSPACE_DIR
+            )
+        else:
+            _native_execution_capability = {
+                "available": False,
+                "shell": False,
+                "python": False,
+                "mechanism": "none",
+                "missing": [],
+                "reason": "Native execution is not enabled for chat mode.",
+            }
+        _external_execution_tools: set[str] = set()
+        if isinstance(client_runtime_context, dict):
+            _external_bridge_config = client_runtime_context.get("external_execution_bridge")
+            if isinstance(_external_bridge_config, dict):
+                _external_execution_tools = {
+                    str(name)
+                    for name in (_external_bridge_config.get("supported_tools") or ())
+                }
+        disabled_tools.update(unavailable_execution_tools(
+            _native_execution_capability,
+            _external_execution_tools,
+        ))
+        if not _native_execution_capability.get("available"):
+            logger.info(
+                "Native execution unavailable for this turn: %s",
+                _native_execution_capability.get("reason") or "containment probe refused",
+            )
+
         # Light auto-escalation: the user is in chat mode and just expressed a
         # notes/calendar/email intent. Grant the relevant managers but withhold
         # the heavy "do things on the computer" tools — otherwise the model
@@ -3785,9 +3819,16 @@ def setup_chat_routes(
         # into the agent runtime so a get_toggles call reports real turn state
         # instead of claiming the backend cannot see the client.
         client_runtime_context = dict(client_runtime_context or {})
+        client_runtime_context["native_execution"] = dict(_native_execution_capability)
         client_runtime_context["web_ui_state"] = {
             "web": "web_search" not in disabled_tools,
-            "bash": "bash" not in disabled_tools,
+            "bash": (
+                "bash" not in disabled_tools
+                and (
+                    bool(_native_execution_capability.get("shell"))
+                    or "bash" in _external_execution_tools
+                )
+            ),
             "rag": str(use_rag if use_rag is not None else "true").lower() != "false",
             "research": str(form_data.get("use_research") or "").lower() == "true",
             "incognito": bool(incognito),
